@@ -23,13 +23,15 @@ cargo_version="$(sed -n 's/^version = "\([^"]*\)"/\1/p' Cargo.toml | head -n 1 |
 iss_file="packaging/windows/grid-display.iss"
 [[ -f "$iss_file" ]] || die "missing $iss_file"
 
-grep -Fqx 'AppVersion={#MyAppVersion}' "$iss_file" ||
+iss_contents="$(tr -d '\r' < "$iss_file")"
+
+grep -Fqx 'AppVersion={#MyAppVersion}' <<< "$iss_contents" ||
     die "$iss_file must use MyAppVersion for AppVersion"
 
-grep -Fqx 'OutputBaseFilename=GridDisplay-{#MyAppVersion}-x64-setup' "$iss_file" ||
+grep -Fqx 'OutputBaseFilename=GridDisplay-{#MyAppVersion}-x64-setup' <<< "$iss_contents" ||
     die "$iss_file must use MyAppVersion for the installer filename"
 
-grep -Fqx 'VersionInfoVersion={#MyAppVersion}.0' "$iss_file" ||
+grep -Fqx 'VersionInfoVersion={#MyAppVersion}.0' <<< "$iss_contents" ||
     die "$iss_file must derive VersionInfoVersion from MyAppVersion"
 
 if [[ -n "${RELEASE_TAG:-}" ]]; then
