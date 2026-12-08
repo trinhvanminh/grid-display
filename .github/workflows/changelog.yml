@@ -12,7 +12,7 @@ jobs:
     name: Generate and propose changelog
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: main
           fetch-depth: 0
@@ -31,7 +31,7 @@ jobs:
           RELEASE_TAG: v${{ steps.generate.outputs.version }}
         run: ./scripts/check-version.sh
 
-      - uses: peter-evans/create-pull-request@v7
+      - uses: peter-evans/create-pull-request@v8
         with:
           token: ${{ secrets.CHANGELOG_PR_TOKEN || secrets.GITHUB_TOKEN }}
           base: main
