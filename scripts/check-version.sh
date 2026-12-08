@@ -18,16 +18,16 @@ die() {
     exit 1
 }
 
-cargo_version="$(sed -n 's/^version = "\([^"]*\)"/\1/p' Cargo.toml | head -n 1)"
+cargo_version="$(sed -n 's/^version = "\([^"]*\)"/\1/p' Cargo.toml | head -n 1 | tr -d '\r')"
 [[ -n "$cargo_version" ]] || die "could not read version from Cargo.toml"
 
 iss_file="packaging/windows/grid-display.iss"
 [[ -f "$iss_file" ]] || die "missing $iss_file"
 
-iss_version="$(sed -n 's/^#define MyAppVersion "\([^"]*\)"/\1/p' "$iss_file" | head -n 1)"
+iss_version="$(sed -n 's/^#define MyAppVersion "\([^"]*\)"/\1/p' "$iss_file" | head -n 1 | tr -d '\r')"
 [[ -n "$iss_version" ]] || die "could not read MyAppVersion from $iss_file"
 
-iss_file_version="$(sed -n 's/^VersionInfoVersion=//p' "$iss_file" | head -n 1)"
+iss_file_version="$(sed -n 's/^VersionInfoVersion=//p' "$iss_file" | head -n 1 | tr -d '\r')"
 [[ -n "$iss_file_version" ]] || die "could not read VersionInfoVersion from $iss_file"
 
 expected_file_version="${cargo_version}.0"
