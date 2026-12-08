@@ -64,16 +64,7 @@ jobs:
 
       - name: Build installer
         shell: pwsh
-        run: |
-          $candidates = @(
-            "C:\Program Files (x86)\Inno Setup 6\ISCC.exe",
-            "C:\Program Files\Inno Setup 6\ISCC.exe"
-          )
-          $iscc = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
-          if (-not $iscc) {
-            throw "ISCC.exe not found after installing Inno Setup"
-          }
-          & $iscc "packaging\windows\grid-display.iss"
+        run: ./scripts/package-windows.ps1
 
       - name: Write checksums
         shell: pwsh

@@ -1,0 +1,45 @@
+name: Generate changelog PR
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  changelog:
+    name: Generate and propose changelog
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Install git-cliff
+        run: cargo install git-cliff --locked
+
+      - name: Generate changelog
+        id: generate
+        run: ./scripts/update-changelog.sh
+
+      - name: Validate release version
+        env:
+          RELEASE_TAG: v${{ steps.generate.outputs.version }}
+        run: ./scripts/check-version.sh
+
+      - uses: peter-evans/create-pull-request@v7
+        with:
+          token: ${{ secrets.CHANGELOG_PR_TOKEN || secrets.GITHUB_TOKEN }}
+          base: main
+          branch: automation/changelog-v${{ steps.generate.outputs.version }}
+          delete-branch: true
+          add-paths: CHANGELOG.md
+          commit-message: "docs(changelog): prepare v${{ steps.generate.outputs.version }}"
+          title: "docs(changelog): prepare release v${{ steps.generate.outputs.version }}"
+          body: |
+            Generated from commits since the previous release tag using git-cliff.
+            Review the entries before merging and tagging this release.

@@ -215,13 +215,14 @@ The Inno Setup script checks for both and explains where to get them.
 ### Windows installer
 
 `packaging/windows/grid-display.iss` is an Inno Setup 6.3+ script. Build the
-executable first, then:
+executable first, then run this from PowerShell:
 
 ```powershell
-iscc packaging\windows\grid-display.iss
+.\scripts\package-windows.ps1
 ```
 
-The installer is written to `dist\windows\GridDisplay-0.1.0-x64-setup.exe`.
+The script reads the version from `Cargo.toml` and passes it to Inno Setup.
+The installer is written to `dist\windows\GridDisplay-<version>-x64-setup.exe`.
 It installs for all users, offers a desktop shortcut, checks for the WebView2
 runtime and VC++ redistributable, and explains where to get them if missing.
 

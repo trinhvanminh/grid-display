@@ -5,15 +5,18 @@
 ;     (or, on Windows: cargo build --target x86_64-pc-windows-msvc --release)
 ;
 ; Then compile this script with Inno Setup 6.3 or newer:
-;   iscc packaging\windows\grid-display.iss
+;   .\scripts\package-windows.ps1
 ;
 ; The resulting installer is written to dist\windows.
 
 #define MyAppName "Grid Display"
-#define MyAppVersion "0.1.0"
 #define MyAppPublisher "Grid Display"
 #define MyAppExeName "grid-display.exe"
 #define WebView2ClientGuid "{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
+
+#ifndef MyAppVersion
+#error MyAppVersion must be supplied by scripts/package-windows.ps1
+#endif
 
 [Setup]
 AppId={{5B8F9A0E-6F0B-4D4C-9A3E-2D7C1B5E8A41}
@@ -35,7 +38,7 @@ PrivilegesRequired=admin
 CloseApplications=yes
 RestartApplications=no
 UninstallDisplayIcon={app}\{#MyAppExeName}
-VersionInfoVersion=0.1.0.0
+VersionInfoVersion={#MyAppVersion}.0
 VersionInfoProductName={#MyAppName}
 
 [Languages]

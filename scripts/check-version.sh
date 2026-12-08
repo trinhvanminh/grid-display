@@ -2,9 +2,8 @@
 # Verify that every version reference in the repository agrees.
 #
 # Always checked:
-#   Cargo.toml  version
-#   packaging/windows/grid-display.iss  MyAppVersion
-#   packaging/windows/grid-display.iss  VersionInfoVersion (4-part)
+#   Cargo.toml  version (the single source of truth)
+#   packaging/windows/grid-display.iss  derives its versions from MyAppVersion
 #
 # When RELEASE_TAG is set (for example RELEASE_TAG=v0.2.0):
 #   the tag must be v<Cargo version>
@@ -24,19 +23,14 @@ cargo_version="$(sed -n 's/^version = "\([^"]*\)"/\1/p' Cargo.toml | head -n 1 |
 iss_file="packaging/windows/grid-display.iss"
 [[ -f "$iss_file" ]] || die "missing $iss_file"
 
-iss_version="$(sed -n 's/^#define MyAppVersion "\([^"]*\)"/\1/p' "$iss_file" | head -n 1 | tr -d '\r')"
-[[ -n "$iss_version" ]] || die "could not read MyAppVersion from $iss_file"
+grep -Fqx 'AppVersion={#MyAppVersion}' "$iss_file" ||
+    die "$iss_file must use MyAppVersion for AppVersion"
 
-iss_file_version="$(sed -n 's/^VersionInfoVersion=//p' "$iss_file" | head -n 1 | tr -d '\r')"
-[[ -n "$iss_file_version" ]] || die "could not read VersionInfoVersion from $iss_file"
+grep -Fqx 'OutputBaseFilename=GridDisplay-{#MyAppVersion}-x64-setup' "$iss_file" ||
+    die "$iss_file must use MyAppVersion for the installer filename"
 
-expected_file_version="${cargo_version}.0"
-
-[[ "$cargo_version" == "$iss_version" ]] ||
-    die "Cargo.toml version ($cargo_version) != Inno MyAppVersion ($iss_version)"
-
-[[ "$iss_file_version" == "$expected_file_version" ]] ||
-    die "Inno VersionInfoVersion ($iss_file_version) != $expected_file_version"
+grep -Fqx 'VersionInfoVersion={#MyAppVersion}.0' "$iss_file" ||
+    die "$iss_file must derive VersionInfoVersion from MyAppVersion"
 
 if [[ -n "${RELEASE_TAG:-}" ]]; then
     [[ "$RELEASE_TAG" == "v$cargo_version" ]] ||
