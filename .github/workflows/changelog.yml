@@ -1,4 +1,4 @@
-name: Generate changelog PR
+name: Prepare release PR
 
 on:
   workflow_dispatch:
@@ -9,7 +9,7 @@ permissions:
 
 jobs:
   changelog:
-    name: Generate and propose changelog
+    name: Prepare release version and changelog
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -17,29 +17,34 @@ jobs:
           ref: main
           fetch-depth: 0
 
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes \
+            libgtk-3-dev libwebkit2gtk-4.1-dev libx11-dev pkg-config
+
       - uses: dtolnay/rust-toolchain@stable
 
       - name: Install git-cliff
         run: cargo install git-cliff --locked
 
-      - name: Generate changelog
-        id: generate
-        run: ./scripts/update-changelog.sh
-
-      - name: Validate release version
-        env:
-          RELEASE_TAG: v${{ steps.generate.outputs.version }}
-        run: ./scripts/check-version.sh
+      - name: Prepare release version and changelog
+        id: prepare
+        run: ./scripts/prepare-release.sh
 
       - uses: peter-evans/create-pull-request@v8
+        if: steps.prepare.outputs.release == 'true'
         with:
           token: ${{ secrets.CHANGELOG_PR_TOKEN || secrets.GITHUB_TOKEN }}
           base: main
-          branch: automation/changelog-v${{ steps.generate.outputs.version }}
+          branch: automation/release-v${{ steps.prepare.outputs.version }}
           delete-branch: true
-          add-paths: CHANGELOG.md
-          commit-message: "docs(changelog): prepare v${{ steps.generate.outputs.version }}"
-          title: "docs(changelog): prepare release v${{ steps.generate.outputs.version }}"
+          add-paths: |
+            Cargo.toml
+            Cargo.lock
+            CHANGELOG.md
+          commit-message: "chore(release): prepare v${{ steps.prepare.outputs.version }}"
+          title: "chore(release): prepare v${{ steps.prepare.outputs.version }}"
           body: |
-            Generated from commits since the previous release tag using git-cliff.
-            Review the entries before merging and tagging this release.
+            Version and changelog generated from commits since the previous release tag.
+            Review the version bump and entries before merging and tagging this release.
