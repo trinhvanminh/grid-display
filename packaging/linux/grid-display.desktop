@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Grid Display
+GenericName=Grid Workspace
+Comment=Tile web pages and desktop applications into a configurable grid
+Exec=grid-display
+Icon=utilities-terminal
+Terminal=false
+Categories=Utility;
+Keywords=grid;tile;dashboard;web;workspace;
+StartupNotify=false
+X-GNOME-UsesNotifications=false

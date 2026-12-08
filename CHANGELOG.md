@@ -1,0 +1,44 @@
+# Changelog
+
+All notable changes to Grid Display are documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+## [0.1.0] - 2026-12-09
+
+Initial release.
+
+### Added
+
+- Borderless, work-area-sized grid window with high-DPI and monitor/scale
+  handling on Windows and Linux.
+- Configurable 1–6 row/column layouts, defaulting to 2×2, with nine switchable
+  layouts (`Ctrl+1`…`Ctrl+9`).
+- Web cells backed by a persistent WebView2 profile on Windows and a persistent
+  WebKitGTK profile on Linux, with URL normalization and navigation tracking.
+- Program cells with real Win32 window embedding on Windows, best-effort X11
+  embedding on Linux, and honest Niri/Wayland compositor targeting.
+- Click-to-zoom, `F2` input mode, `Esc` behavior, hover border, captions and
+  empty-cell hints using the specified colors and metrics.
+- In-window dark context menu and prompts on both platforms.
+- Windows window picking with a global mouse hook, UWP rejection and a
+  click-through picking tip; Linux X11 picking and Niri `pick-window`.
+- Bottom-center toast overlay with auto-hide.
+- JSON state persistence with corrupt-state recovery, atomic writes and no
+  persisted native handles.
+- Session-scoped sleep/idle inhibition using `SetThreadExecutionState` on
+  Windows and `systemd-inhibit` on Linux.
+- Windows Inno Setup installer script and Linux desktop entry.
+- Unit tests for layout, state, persistence, menu, prompt and renderer logic.
+
+### Platform notes
+
+- Linux Wayland does not permit embedding another application's surface; this
+  is reported honestly rather than faked.
+- The Windows backend is compile-verified only in the original development
+  environment. See `docs/DEVELOPMENT.md` for the runtime test matrix that must
+  be completed on Windows.
+- No code-signing certificate is configured. Release artifacts are unsigned.

@@ -1,0 +1,292 @@
+//! Content and overlay WebKitGTK views for the Linux runtime.
+//!
+//! Content views are created once per web cell and only hidden when zooming or
+//! switching layouts, so page state and sessions survive. Overlay views
+//! (context menu and prompts) are short-lived HTML surfaces.
+
+use std::collections::{HashMap, HashSet};
+use std::path::Path;
+
+use anyhow::{Context, Result};
+use gtk::glib;
+use gtk::prelude::*;
+use tao::event_loop::EventLoopProxy;
+use wry::dpi::{LogicalPosition, LogicalSize};
+use wry::{Rect as WryRect, WebContext, WebView, WebViewBuilder, WebViewBuilderExtUnix};
+
+use crate::core::events::{AppEvent, OverlayMessage, Scene};
+use crate::core::layout::Rect;
+use crate::ui::parse_overlay_message;
+use crate::webview::manager::{self, WebCellSpec};
+
+struct ContentView {
+    webview: WebView,
+    url: String,
+    visible: bool,
+    interactive: bool,
+    bounds: Rect,
+}
+
+pub struct WebViews {
+    context: Option<WebContext>,
+    content: HashMap<usize, ContentView>,
+    overlay: Option<WebView>,
+}
+
+impl WebViews {
+    pub fn new(data_dir: &Path) -> Result<Self> {
+        if let Some(parent) = data_dir.parent() {
+            std::fs::create_dir_all(parent).ok();
+        }
+        std::fs::create_dir_all(data_dir)
+            .with_context(|| format!("creating webview data directory {}", data_dir.display()))?;
+        Ok(Self {
+            context: Some(WebContext::new(Some(data_dir.to_path_buf()))),
+            content: HashMap::new(),
+            overlay: None,
+        })
+    }
+
+    pub fn reconcile(
+        &mut self,
+        scene: &Scene,
+        parent: &gtk::Fixed,
+        proxy: &EventLoopProxy<AppEvent>,
+        suppress_content: bool,
+    ) -> Result<()> {
+        let specs = manager::web_cells(scene);
+
+        // Drop web views for cells that no longer host a web page.
+        let desired: HashSet<usize> = specs.iter().map(|s| s.cell).collect();
+        let stale: Vec<usize> = self
+            .content
+            .keys()
+            .copied()
+            .filter(|cell| !desired.contains(cell))
+            .collect();
+        for cell in stale {
+            self.content.remove(&cell);
+        }
+
+        for spec in specs {
+            let visible = spec.visible && !suppress_content;
+            match self.content.get_mut(&spec.cell) {
+                Some(view) => {
+                    if !manager::same_url(&view.url, &spec.url) {
+                        if let Err(error) = view.webview.load_url(&spec.url) {
+                            tracing::warn!(%error, cell = spec.cell, "could not navigate web view");
+                        } else {
+                            view.url = spec.url.clone();
+                        }
+                    }
+                    if view.bounds != spec.bounds {
+                        apply_bounds(&view.webview, spec.bounds)?;
+                        view.bounds = spec.bounds;
+                    }
+                    if view.visible != visible {
+                        view.webview.set_visible(visible)?;
+                        view.visible = visible;
+                    }
+                    if view.interactive != spec.interactive {
+                        set_interactive(&view.webview, spec.interactive);
+                        view.interactive = spec.interactive;
+                    }
+                }
+                None => {
+                    let view = self.create_content(&spec, parent, proxy)?;
+                    set_interactive(&view, spec.interactive);
+                    if !visible {
+                        view.set_visible(false)?;
+                    }
+                    self.content.insert(
+                        spec.cell,
+                        ContentView {
+                            webview: view,
+                            url: spec.url.clone(),
+                            visible,
+                            interactive: spec.interactive,
+                            bounds: spec.bounds,
+                        },
+                    );
+                }
+            }
+        }
+
+        Ok(())
+    }
+
+    /// Record a navigation that the page itself initiated so the next scene
+    /// reconciliation does not call `load_url` a second time.
+    pub fn note_navigation(&mut self, cell: usize, url: &str) {
+        if let Some(view) = self.content.get_mut(&cell) {
+            view.url = url.to_string();
+        }
+    }
+
+    fn create_content(
+        &mut self,
+        spec: &WebCellSpec,
+        parent: &gtk::Fixed,
+        proxy: &EventLoopProxy<AppEvent>,
+    ) -> Result<WebView> {
+        let cell = spec.cell;
+        let proxy = proxy.clone();
+        let mut context = self.context.take().expect("web context");
+        tracing::debug!(
+            cell,
+            x = spec.bounds.x,
+            y = spec.bounds.y,
+            w = spec.bounds.width,
+            h = spec.bounds.height,
+            url = %spec.url,
+            "creating content web view"
+        );
+        let builder = WebViewBuilder::new_with_web_context(&mut context)
+            .with_bounds(wry_rect(spec.bounds))
+            .with_url(&spec.url)
+            .with_on_page_load_handler(|event, url| {
+                let stage = match event {
+                    wry::PageLoadEvent::Started => "started",
+                    wry::PageLoadEvent::Finished => "finished",
+                };
+                tracing::debug!(stage, %url, "page load event");
+            })
+            .with_navigation_handler(move |url| {
+                if !url.starts_with("about:")
+                    && !url.starts_with("data:")
+                    && !url.starts_with("blob:")
+                {
+                    let _ = proxy.send_event(AppEvent::WebNavigated { cell, url });
+                }
+                true
+            });
+        let result = builder.build_gtk(parent);
+        self.context = Some(context);
+        let webview = result.context("creating WebKitGTK web view")?;
+        {
+            use wry::WebViewExtUnix;
+            let widget = webview.webview();
+            tracing::debug!(
+                cell,
+                mapped = widget.is_mapped(),
+                visible = widget.is_visible(),
+                width = widget.allocated_width(),
+                height = widget.allocated_height(),
+                "content web view built"
+            );
+        }
+        Ok(webview)
+    }
+
+    /// Replace the current overlay with an interactive HTML surface.
+    pub fn show_overlay(
+        &mut self,
+        parent: &gtk::Fixed,
+        bounds: Rect,
+        document: &str,
+        proxy: &EventLoopProxy<AppEvent>,
+    ) -> Result<()> {
+        self.close_overlay();
+        let webview = self.build_overlay(parent, bounds, document, Some(proxy.clone()))?;
+        webview.set_visible(true)?;
+        webview.focus().ok();
+        self.overlay = Some(webview);
+        Ok(())
+    }
+
+    fn build_overlay(
+        &mut self,
+        parent: &gtk::Fixed,
+        bounds: Rect,
+        document: &str,
+        proxy: Option<EventLoopProxy<AppEvent>>,
+    ) -> Result<WebView> {
+        let mut context = self.context.take().expect("web context");
+        let mut builder = WebViewBuilder::new_with_web_context(&mut context)
+            .with_bounds(wry_rect(bounds))
+            .with_html(document)
+            .with_transparent(true);
+        if let Some(proxy) = proxy {
+            builder = builder.with_ipc_handler(move |request: wry::http::Request<String>| {
+                tracing::debug!(body = request.body(), "overlay ipc");
+                if let Some(message) = parse_overlay_message(request.body()) {
+                    let event = match message {
+                        OverlayMessage::Menu(command) => AppEvent::MenuCommand(command),
+                        OverlayMessage::PromptOk(values) => AppEvent::PromptResult {
+                            accepted: true,
+                            values,
+                        },
+                        OverlayMessage::PromptCancel => AppEvent::OverlayCancelled,
+                    };
+                    let _ = proxy.send_event(event);
+                }
+            });
+        }
+        let result = builder.build_gtk(parent);
+        self.context = Some(context);
+        result.context("creating HTML overlay")
+    }
+
+    pub fn close_overlay(&mut self) {
+        if let Some(view) = self.overlay.take() {
+            use wry::WebViewExtUnix;
+            let widget = view.webview();
+            widget.set_visible(false);
+            widget.set_can_focus(false);
+            // The overlay is often closed from inside its own IPC callback, so
+            // tearing the WebKit view down immediately can dispatch into a
+            // half-destroyed widget. Unparent and drop it on the next idle turn
+            // instead; this also releases focus before a replacement overlay is
+            // focused.
+            if let Some(parent) = widget.parent() {
+                if let Some(container) = parent.downcast_ref::<gtk::Container>() {
+                    container.remove(widget.upcast_ref::<gtk::Widget>());
+                }
+            }
+            glib::idle_add_local_once(move || drop(view));
+        }
+    }
+
+    pub fn focus_overlay(&self) {
+        if let Some(view) = &self.overlay {
+            use wry::WebViewExtUnix;
+            let widget = view.webview();
+            widget.set_can_focus(true);
+            widget.grab_focus();
+        }
+    }
+
+    pub fn focus_cell(&self, cell: usize, input: bool) {
+        if let Some(view) = self.content.get(&cell) {
+            set_interactive(&view.webview, input);
+            if input {
+                view.webview.focus().ok();
+            }
+        }
+    }
+
+    pub fn clear(&mut self) {
+        self.close_overlay();
+        self.content.clear();
+    }
+}
+
+fn set_interactive(webview: &WebView, interactive: bool) {
+    use wry::WebViewExtUnix;
+    let widget = webview.webview();
+    widget.set_can_focus(interactive);
+    widget.set_focus_on_click(interactive);
+}
+
+fn apply_bounds(webview: &WebView, bounds: Rect) -> Result<()> {
+    webview
+        .set_bounds(wry_rect(bounds))
+        .context("resizing web view")
+}
+
+fn wry_rect(rect: Rect) -> WryRect {
+    WryRect {
+        position: LogicalPosition::new(rect.x, rect.y).into(),
+        size: LogicalSize::new(rect.width, rect.height).into(),
+    }
+}
