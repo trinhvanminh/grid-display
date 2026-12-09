@@ -1,11 +1,19 @@
 name: CI
 
+# Run once per pull request and once when main changes. Pushing to a feature
+# branch only triggers the PR run, so PR pushes no longer run CI twice.
 on:
   push:
+    branches: [main]
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 jobs:
   linux:
