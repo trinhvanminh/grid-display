@@ -249,9 +249,11 @@ WITH_WINDOWS=1 ./scripts/dev-check.sh  # also Windows check + cargo-xwin build
 
 `.github/workflows/ci.yml` runs the same checks on Linux and Windows once per
 pull request and once on each push to `main`; feature-branch pushes only trigger
-the pull-request run. Repeated pushes to a PR cancel the previous run.
-`.github/workflows/windows-build.yml` is a manual `workflow_dispatch` job that
-produces a downloadable Windows `.exe` for testing.
+the pull-request run. Repeated pushes to a PR cancel the previous run. Pull
+requests that only touch Markdown or `docs/` skip the Linux and Windows jobs;
+the skipped checks still satisfy the required checks, so those PRs merge
+normally. `.github/workflows/windows-build.yml` is a manual `workflow_dispatch`
+job that produces a downloadable Windows `.exe` for testing.
 `.github/workflows/release.yml` builds both artifacts and publishes a GitHub
 release when a `v*` tag is pushed. Review and test the workflows in your own
 repository before relying on them; they were not executed here.
