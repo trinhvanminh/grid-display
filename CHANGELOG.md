@@ -26,6 +26,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 - Windows release builds are now a GUI subsystem executable, so launching the
   app no longer opens a black console window. Debug builds keep the console for
   logs. CI verifies the release executable's subsystem is GUI.
+- Because release builds have no console, a fatal startup error or panic now
+  shows a native Windows message box instead of failing silently.
 - Pointer and scroll input now reach the zoomed web page in `F2` input mode on
   Linux. The capture layer previously kept its input region even when marked
   pass-through, so it swallowed events meant for the web view.
