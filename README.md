@@ -250,7 +250,13 @@ WITH_WINDOWS=1 ./scripts/dev-check.sh  # also Windows check + cargo-xwin build
 ./scripts/package-linux.sh             # tarball + SHA-256 in dist/linux
 ```
 
-`.github/workflows/ci.yml` runs the same checks on Linux and Windows.
+`.github/workflows/ci.yml` runs the same checks on Linux and Windows once per
+pull request and once on each push to `main`; feature-branch pushes only trigger
+the pull-request run. Repeated pushes to a PR cancel the previous run. Pull
+requests that only touch Markdown or `docs/` skip the Linux and Windows jobs;
+the skipped checks still satisfy the required checks, so those PRs merge
+normally. `.github/workflows/windows-build.yml` is a manual `workflow_dispatch`
+job that produces a downloadable Windows `.exe` for testing.
 `.github/workflows/release.yml` builds both artifacts and publishes a GitHub
 release when a `v*` tag is pushed. Review and test the workflows in your own
 repository before relying on them; they were not executed here.
@@ -265,6 +271,9 @@ repository before relying on them; they were not executed here.
 | Left-click the zoomed cell | Leave zoom |
 | Right-click a cell | Open the cell context menu |
 | `F2` while zoomed | Toggle input mode (web page / program receives keys) |
+| `Ctrl` + `+` / `-` in input mode | Zoom the web page in / out |
+| `Ctrl` + `0` in input mode | Reset web page zoom |
+| `Ctrl` + scroll in input mode | Zoom the web page in / out |
 | `Esc` while zoomed, input mode off | Leave zoom |
 | `Esc` while input mode on | Sent to the content, does not leave zoom |
 | `Ctrl++`, `Ctrl+-`, `Ctrl+0` on a zoomed web cell | Website zoom in, zoom out, reset, including in F2 mode |

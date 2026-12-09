@@ -7,6 +7,36 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-09
+
+### Added
+
+- Enable SetProgram command based on external window embedding capability
+
+
+### Fixed
+
+- *(windows)* Hide the console window in release builds
+
+- *(windows)* Report fatal errors with a message box when console is hidden
+
+
+### Documentation
+
+- Describe CI triggers and docs-only skip
+
+
+### Other
+
+- Publish nested Windows release artifacts
+
+
+
+- Upgrade actions to Node 24 runtimes
+
+
+
+
 ## [0.1.0] - 2026-12-09
 
 Initial release.

@@ -8,9 +8,12 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use anyhow::{Context, Result};
+use gtk::gdk;
+use gtk::gio;
 use gtk::glib;
 use gtk::prelude::*;
 use tao::event_loop::EventLoopProxy;
+use webkit2gtk::{ContextMenuExt, ContextMenuItem, WebViewExt as WebKitViewExt};
 use wry::dpi::{LogicalPosition, LogicalSize};
 use wry::{Rect as WryRect, WebContext, WebView, WebViewBuilder, WebViewBuilderExtUnix};
 
@@ -27,6 +30,93 @@ struct ContentView {
     interactive: bool,
     bounds: Rect,
     zoom_factor: f64,
+}
+
+const ZOOM_STEP: f64 = 0.1;
+const ZOOM_MIN: f64 = 0.25;
+const ZOOM_MAX: f64 = 5.0;
+
+#[derive(Clone, Copy)]
+enum ZoomTarget {
+    In,
+    Out,
+    Reset,
+}
+
+/// Apply a page zoom level, clamped to a range that keeps pages usable.
+fn apply_zoom(view: &webkit2gtk::WebView, zoom: f64) {
+    let zoom = zoom.clamp(ZOOM_MIN, ZOOM_MAX);
+    view.set_zoom_level(zoom);
+    tracing::debug!(zoom, "web view zoom changed");
+}
+
+fn nudge_zoom(view: &webkit2gtk::WebView, delta: f64) {
+    apply_zoom(view, view.zoom_level() + delta);
+}
+
+fn append_zoom_item(
+    menu: &webkit2gtk::ContextMenu,
+    view: &webkit2gtk::WebView,
+    label: &str,
+    target: ZoomTarget,
+) {
+    let action = gio::SimpleAction::new("grid-display-zoom", None);
+    let view = view.clone();
+    action.connect_activate(move |_, _| match target {
+        ZoomTarget::In => nudge_zoom(&view, ZOOM_STEP),
+        ZoomTarget::Out => nudge_zoom(&view, -ZOOM_STEP),
+        ZoomTarget::Reset => apply_zoom(&view, 1.0),
+    });
+    menu.append(&ContextMenuItem::from_gaction(&action, label, None));
+}
+
+/// WebKitGTK has no browser chrome, so page zoom shortcuts and context-menu
+/// entries that browsers normally provide must be installed on the web view.
+fn install_zoom_controls(view: &webkit2gtk::WebView, cell: usize) {
+    let key_view = view.clone();
+    view.connect_key_press_event(move |_, event| {
+        if !event.state().contains(gdk::ModifierType::CONTROL_MASK) {
+            return glib::Propagation::Proceed;
+        }
+        match event.keyval() {
+            gdk::keys::constants::plus
+            | gdk::keys::constants::equal
+            | gdk::keys::constants::KP_Add => nudge_zoom(&key_view, ZOOM_STEP),
+            gdk::keys::constants::minus | gdk::keys::constants::KP_Subtract => {
+                nudge_zoom(&key_view, -ZOOM_STEP)
+            }
+            gdk::keys::constants::_0 | gdk::keys::constants::KP_0 => apply_zoom(&key_view, 1.0),
+            _ => return glib::Propagation::Proceed,
+        }
+        glib::Propagation::Stop
+    });
+
+    let scroll_view = view.clone();
+    view.connect_scroll_event(move |_, event| {
+        if !event.state().contains(gdk::ModifierType::CONTROL_MASK) {
+            return glib::Propagation::Proceed;
+        }
+        let (dx, dy) = event.delta();
+        let delta = match event.direction() {
+            gdk::ScrollDirection::Up => ZOOM_STEP,
+            gdk::ScrollDirection::Down => -ZOOM_STEP,
+            gdk::ScrollDirection::Smooth if dy < 0.0 || dx < 0.0 => ZOOM_STEP,
+            gdk::ScrollDirection::Smooth if dy > 0.0 || dx > 0.0 => -ZOOM_STEP,
+            _ => return glib::Propagation::Proceed,
+        };
+        nudge_zoom(&scroll_view, delta);
+        glib::Propagation::Stop
+    });
+
+    let menu_view = view.clone();
+    view.connect_context_menu(move |_, menu, _event, _hit_test| {
+        tracing::debug!(cell, "webkit context menu shown");
+        menu.append(&ContextMenuItem::new_separator());
+        append_zoom_item(menu, &menu_view, "Zoom In", ZoomTarget::In);
+        append_zoom_item(menu, &menu_view, "Zoom Out", ZoomTarget::Out);
+        append_zoom_item(menu, &menu_view, "Reset Zoom", ZoomTarget::Reset);
+        false
+    });
 }
 
 pub struct WebViews {
@@ -189,6 +279,7 @@ impl WebViews {
                 height = widget.allocated_height(),
                 "content web view built"
             );
+            install_zoom_controls(&widget, cell);
         }
         Ok(webview)
     }
@@ -220,6 +311,13 @@ impl WebViews {
         let mut builder = WebViewBuilder::new_with_web_context(&mut context)
             .with_bounds(wry_rect(bounds))
             .with_html(document)
+            .with_on_page_load_handler(|event, url| {
+                let stage = match event {
+                    wry::PageLoadEvent::Started => "started",
+                    wry::PageLoadEvent::Finished => "finished",
+                };
+                tracing::debug!(stage, %url, "overlay page load event");
+            })
             .with_transparent(true);
         if let Some(proxy) = proxy {
             builder = builder.with_ipc_handler(move |request: wry::http::Request<String>| {
