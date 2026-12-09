@@ -262,6 +262,9 @@ repository before relying on them; they were not executed here.
 | Left-click the zoomed cell | Leave zoom |
 | Right-click a cell | Open the cell context menu |
 | `F2` while zoomed | Toggle input mode (web page / program receives keys) |
+| `Ctrl` + `+` / `-` in input mode | Zoom the web page in / out |
+| `Ctrl` + `0` in input mode | Reset web page zoom |
+| `Ctrl` + scroll in input mode | Zoom the web page in / out |
 | `Esc` while zoomed, input mode off | Leave zoom |
 | `Esc` while input mode on | Sent to the content, does not leave zoom |
 | `Ctrl+1` … `Ctrl+9` | Switch to that layout |
