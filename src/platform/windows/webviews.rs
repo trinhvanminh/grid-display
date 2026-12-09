@@ -406,36 +406,8 @@ fn append_grid_context_menu(
             environment,
             &items,
             0,
-            "Zoom in (Ctrl++)",
-            Key::ZoomIn,
-            true,
-            proxy,
-        )?;
-        add_grid_context_item(
-            environment,
-            &items,
-            1,
-            "Zoom out (Ctrl+-)",
-            Key::ZoomOut,
-            true,
-            proxy,
-        )?;
-        add_grid_context_item(
-            environment,
-            &items,
-            2,
-            "Reset zoom (Ctrl+0)",
-            Key::ZoomReset,
-            true,
-            proxy,
-        )?;
-        add_grid_context_item(
-            environment,
-            &items,
-            3,
             "Toggle input mode (F2)",
             Key::F2,
-            false,
             proxy,
         )?;
         menu_items.InsertValueAtIndex(count + 1, &submenu)?;
@@ -449,7 +421,6 @@ fn add_grid_context_item(
     index: u32,
     label: &str,
     key: Key,
-    ctrl: bool,
     proxy: &EventLoopProxy<AppEvent>,
 ) -> windows::core::Result<()> {
     let label = HSTRING::from(label);
@@ -463,7 +434,7 @@ fn add_grid_context_item(
         let handler = CustomItemSelectedEventHandler::create(Box::new(move |_, _| {
             let _ = proxy.send_event(AppEvent::Key {
                 key,
-                ctrl,
+                ctrl: false,
                 alt: false,
                 repeat: false,
             });
