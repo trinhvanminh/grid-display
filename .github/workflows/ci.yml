@@ -61,10 +61,3 @@ jobs:
 
       - name: Release build
         run: cargo build --target x86_64-pc-windows-msvc --release
-
-      # Downloadable build for manual testing on a real Windows machine.
-      - uses: actions/upload-artifact@v7
-        with:
-          name: grid-display-windows-exe
-          path: target/x86_64-pc-windows-msvc/release/grid-display.exe
-          if-no-files-found: error

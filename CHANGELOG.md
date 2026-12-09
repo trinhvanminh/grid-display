@@ -17,6 +17,9 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 - `scripts/smoke-gui.sh`, an opt-in X11/XWayland smoke test driven by `xdotool`
   that verifies live WebKitGTK input, page zoom and menu behavior. `--headless`
   runs it inside Xvfb without taking over the desktop.
+- CI now runs the full test suite on `windows-latest`, and the on-demand
+  `Windows build` workflow produces a downloadable `.exe` for manual testing
+  without uploading artifacts from every CI run.
 
 ### Fixed
 
