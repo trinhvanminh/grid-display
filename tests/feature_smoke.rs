@@ -569,6 +569,9 @@ fn all_nine_layouts_are_created_on_demand() {
 #[test]
 fn set_program_opens_file_picker_and_program_selected_fills_cell() {
     let (mut app, _dir) = test_app();
+    // Set program relies on embedding, so it is only available when the
+    // backend can embed external windows (X11/XWayland, Windows).
+    app.capabilities.can_embed_external_windows = true;
     right_click_cell(&mut app, 2);
     let effects = app.handle(AppEvent::MenuCommand(MenuCommand::SetProgram));
     assert!(has_effect(&effects, |e| matches!(

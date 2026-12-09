@@ -327,6 +327,7 @@ impl App {
                 command: *command,
                 label: command.label().to_string(),
                 enabled: match command {
+                    MenuCommand::SetProgram => self.capabilities.can_embed_external_windows,
                     MenuCommand::PickWindow => self.capabilities.can_pick_external_windows,
                     MenuCommand::ClearCell => !empty,
                     _ => true,
@@ -377,6 +378,16 @@ impl App {
                 })]
             }
             MenuCommand::SetProgram => {
+                if !self.capabilities.can_embed_external_windows {
+                    self.runtime.overlay = None;
+                    let note = if self.capabilities.embedding_note.is_empty() {
+                        config::WAYLAND_EMBED_UNSUPPORTED.to_string()
+                    } else {
+                        self.capabilities.embedding_note.clone()
+                    };
+                    self.toast(note);
+                    return vec![Effect::CloseOverlay, Effect::Scene(self.scene())];
+                }
                 self.runtime.overlay = None;
                 self.overlay_cell = Some(cell);
                 vec![Effect::CloseOverlay, Effect::OpenFilePicker { cell }]
