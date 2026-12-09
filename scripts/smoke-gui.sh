@@ -39,7 +39,7 @@ if ((headless)) && [[ -z "${GRID_DISPLAY_SMOKE_XVFB:-}" ]]; then
         env LIBGL_ALWAYS_SOFTWARE="${LIBGL_ALWAYS_SOFTWARE:-1}" \
             WEBKIT_DISABLE_COMPOSITING_MODE="${WEBKIT_DISABLE_COMPOSITING_MODE:-1}" \
             WEBKIT_DISABLE_DMABUF_RENDERER="${WEBKIT_DISABLE_DMABUF_RENDERER:-1}" \
-            "$0" "$@"
+            "$0" --headless "$@"
 fi
 
 if [[ -z "${DISPLAY:-}" ]]; then
@@ -191,7 +191,11 @@ for _ in $(seq 1 100); do
     sleep 0.1
 done
 [[ -n "$wid" ]] || fail "no Grid Display window appeared"
-xdotool windowactivate --sync "$wid"
+if ((headless)); then
+    xdotool windowfocus --sync "$wid"
+else
+    xdotool windowactivate --sync "$wid"
+fi
 sleep 0.4
 eval "$(xdotool getwindowgeometry --shell "$wid")"
 cell_x=$((X + WIDTH / 4))
