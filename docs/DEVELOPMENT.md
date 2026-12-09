@@ -77,6 +77,22 @@ cargo xwin build --target x86_64-pc-windows-msvc --release
 use, so the first build is slow. The original development environment used an
 isolated toolchain under `/tmp/opencode`; that is not required for normal work.
 
+### On-demand Windows build from GitHub Actions
+
+CI only validates (format, lint, tests, build) and never uploads artifacts.
+When you need a real Windows executable to test by hand, run the
+`Windows build` workflow:
+
+```bash
+gh workflow run windows-build.yml
+gh run watch
+gh run download <run-id> -n grid-display-windows-exe
+```
+
+It runs the test suite on `windows-latest`, builds
+`x86_64-pc-windows-msvc/release/grid-display.exe`, and keeps the artifact for
+seven days. Tagged releases remain the only source of official installers.
+
 ---
 
 ## 3. First run
