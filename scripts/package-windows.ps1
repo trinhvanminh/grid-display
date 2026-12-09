@@ -1,3 +1,7 @@
+param(
+    [string]$ExecutablePath
+)
+
 $ErrorActionPreference = 'Stop'
 
 $root = Split-Path -Parent $PSScriptRoot
@@ -23,7 +27,12 @@ if (-not $iscc) {
 }
 
 $scriptPath = Join-Path $root 'packaging\windows\grid-display.iss'
-& $iscc "/DMyAppVersion=$version" $scriptPath
+$defines = @("/DMyAppVersion=$version")
+if ($ExecutablePath) {
+    $resolvedExecutable = Resolve-Path -LiteralPath $ExecutablePath
+    $defines += "/DMyAppExePath=$($resolvedExecutable.Path)"
+}
+& $iscc @defines $scriptPath
 if ($LASTEXITCODE -ne 0) {
     throw "Inno Setup compiler failed with exit code $LASTEXITCODE"
 }

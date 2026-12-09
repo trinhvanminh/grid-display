@@ -14,6 +14,10 @@
 #define MyAppExeName "grid-display.exe"
 #define WebView2ClientGuid "{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
 
+#ifndef MyAppExePath
+#define MyAppExePath "..\..\target\x86_64-pc-windows-msvc\release\grid-display.exe"
+#endif
+
 #ifndef MyAppVersion
 #error MyAppVersion must be supplied by scripts/package-windows.ps1
 #endif
@@ -50,7 +54,7 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 [Files]
 ; The MSVC build links WebView2Loader statically, so only the executable is
 ; required. The WebView2 runtime itself is provided by Microsoft Edge.
-Source: "..\..\target\x86_64-pc-windows-msvc\release\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#MyAppExePath}"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
 Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"
