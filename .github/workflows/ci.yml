@@ -61,3 +61,15 @@ jobs:
 
       - name: Release build
         run: cargo build --target x86_64-pc-windows-msvc --release
+
+      - name: Assert GUI subsystem
+        shell: pwsh
+        run: |
+          $exe = "target/x86_64-pc-windows-msvc/release/grid-display.exe"
+          $bytes = [System.IO.File]::ReadAllBytes($exe)
+          $peOffset = [BitConverter]::ToInt32($bytes, 0x3C)
+          $subsystem = [BitConverter]::ToUInt16($bytes, $peOffset + 0x5C)
+          if ($subsystem -ne 2) {
+            throw "Expected GUI subsystem (2), got $subsystem (3 = console)"
+          }
+          Write-Host "GUI subsystem confirmed"
