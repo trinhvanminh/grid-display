@@ -291,8 +291,9 @@ breaking state change, add a schema version field and a migration path.
    changed, `docs/DEVELOPMENT.md` / `docs/RELEASING.md`.
 9. Run `./scripts/dev-check.sh` and, when touching Windows code,
    `WITH_WINDOWS=1 ./scripts/dev-check.sh`.
-10. Manually exercise the feature on real Linux and Windows machines. Unit
-    tests do not cover timing, focus, embedding or WebView behaviour.
+10. Manually exercise the feature on real Linux and Windows machines. Unit and
+    controller tests do not cover embedding or live WebView behaviour; run
+    `./scripts/smoke-gui.sh` on Linux when the change touches those paths.
 
 ---
 
@@ -306,8 +307,42 @@ cargo test -- --nocapture
 ```
 
 The suite covers layout geometry, state normalization, persistence recovery,
-menu/prompt escaping and the shared renderer. It currently contains 47 tests.
-There is no automated UI or integration test.
+menu/prompt escaping and the shared renderer (47 unit tests). Integration tests
+in `tests/feature_smoke.rs` drive the platform-independent `App` controller
+through user-visible flows: adding websites, zoom, F2 input mode, context-menu
+commands, layout switching, persistence, toasts and startup effects (15 tests).
+Because they only exercise `src/core` and `src/ui`, they run on any host without
+a display.
+
+### Linux GUI smoke test
+
+```bash
+./scripts/smoke-gui.sh
+GRID_DISPLAY_BIN=target/release/grid-display ./scripts/smoke-gui.sh
+```
+
+This launches the real application on the current `DISPLAY`, serves a local
+test page, and uses `xdotool` to verify the paths that need a live WebKitGTK
+view: the context menu and address prompt, zoom, F2 input mode, mouse, scroll
+and keyboard input reaching the page, page zoom shortcuts, and the WebKit
+context menu. It requires `xdotool`, `python3` and X11/XWayland, uses isolated
+XDG directories, and kills the app and server on exit. It refuses to run if
+another `grid-display` instance is running.
+
+To avoid taking over the desktop, run it inside Xvfb:
+
+```bash
+sudo pacman -S xorg-server-xvfb   # provides xvfb-run
+./scripts/smoke-gui.sh --headless
+GRID_DISPLAY_BIN=target/release/grid-display ./scripts/smoke-gui.sh --headless
+```
+
+`--headless` starts a private 1440×900 X server, forces software rendering, and
+leaves the current session untouched.
+
+The GUI smoke test is intentionally not part of `cargo test`: CI and headless
+machines usually have no display or compositor. `cargo test` and
+`cargo test --release` exercise the shared controller headlessly.
 
 ### Linux manual matrix
 
@@ -407,7 +442,9 @@ default state is used.
 These are deliberate or accepted for `0.1.0`:
 
 - Windows runtime behaviour is unverified in the original environment.
-- No automated UI/integration tests on either platform.
+- Browser automation is opt-in: `tests/feature_smoke.rs` covers controller
+  behaviour headlessly, and `scripts/smoke-gui.sh` needs a live X11/XWayland
+  display. Windows has no GUI smoke test yet.
 - Reload/back are not exposed in the UI; navigation is tracked and a changed
   cell target reloads the webview.
 - Single primary-monitor wall; no multi-monitor tiling.

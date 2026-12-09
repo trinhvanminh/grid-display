@@ -7,6 +7,23 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Added
+
+- Linux web pages support browser-style zoom in input mode: `Ctrl` + `+`/`-`,
+  `Ctrl` + `0`, `Ctrl` + scroll, and Zoom In / Zoom Out / Reset Zoom entries in
+  the WebKit context menu.
+- Integration tests in `tests/feature_smoke.rs` covering website setup, zoom,
+  F2 input mode, context-menu commands, layouts, persistence and startup flows.
+- `scripts/smoke-gui.sh`, an opt-in X11/XWayland smoke test driven by `xdotool`
+  that verifies live WebKitGTK input, page zoom and menu behavior. `--headless`
+  runs it inside Xvfb without taking over the desktop.
+
+### Fixed
+
+- Pointer and scroll input now reach the zoomed web page in `F2` input mode on
+  Linux. The capture layer previously kept its input region even when marked
+  pass-through, so it swallowed events meant for the web view.
+
 ## [0.1.0] - 2026-12-09
 
 Initial release.

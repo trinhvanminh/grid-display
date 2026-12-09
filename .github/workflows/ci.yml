@@ -42,7 +42,7 @@ jobs:
         run: ./scripts/check-version.sh
 
   windows:
-    name: Windows (check, build)
+    name: Windows (check, test, build)
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
@@ -56,5 +56,15 @@ jobs:
       - name: Check
         run: cargo check --target x86_64-pc-windows-msvc
 
+      - name: Tests
+        run: cargo test --target x86_64-pc-windows-msvc
+
       - name: Release build
         run: cargo build --target x86_64-pc-windows-msvc --release
+
+      # Downloadable build for manual testing on a real Windows machine.
+      - uses: actions/upload-artifact@v7
+        with:
+          name: grid-display-windows-exe
+          path: target/x86_64-pc-windows-msvc/release/grid-display.exe
+          if-no-files-found: error
