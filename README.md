@@ -33,7 +33,10 @@ The core has no Win32, X11 or GTK dependencies and is unit-tested on any host.
 - **Zoom:** click a cell to fill the grid area; captions and other cells hide,
   while web pages and program state stay alive.
 - **Input mode:** while zoomed, `F2` toggles keyboard/mouse input to the content;
+  browser zoom shortcuts `Ctrl++`, `Ctrl+-` and `Ctrl+0` work in both modes;
   `Esc` leaves zoom only when input mode is off.
+- **Website zoom:** `Ctrl++`, `Ctrl+-` and `Ctrl+0` zoom/reset the selected web
+  cell whether or not F2 input mode is active.
 - **Nine layouts:** `Ctrl+1` … `Ctrl+9`, created on demand as empty 2 × 2 grids.
 - Dark in-window context menu with the shared menu/prompt overlays.
 - Toast messages in the bottom-centre of the screen.
@@ -264,7 +267,8 @@ repository before relying on them; they were not executed here.
 | `F2` while zoomed | Toggle input mode (web page / program receives keys) |
 | `Esc` while zoomed, input mode off | Leave zoom |
 | `Esc` while input mode on | Sent to the content, does not leave zoom |
-| `Ctrl+1` … `Ctrl+9` | Switch to that layout |
+| `Ctrl++`, `Ctrl+-`, `Ctrl+0` on a zoomed web cell | Website zoom in, zoom out, reset, including in F2 mode |
+| `Ctrl+1` … `Ctrl+9` outside input mode | Switch to that layout |
 | `Alt+F4` (Windows) / native close (Linux) | Exit |
 
 Context menu:
@@ -273,6 +277,8 @@ Context menu:
 - `Set program...`
 - `Pick open window...`
 - `Set name...`
+- `Reload / restart cell`
+- `Zoom in`, `Zoom out`, `Reset website zoom` (web cells)
 - `Clear cell`
 - `Grid size (rows, columns)...`
 - `Exit`

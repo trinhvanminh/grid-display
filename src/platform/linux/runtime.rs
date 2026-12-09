@@ -323,6 +323,22 @@ impl LinuxRuntime {
                 }
                 Effect::ResetContent => self.reset_content(),
                 Effect::ResetCell { cell } => self.reset_cell(cell),
+                Effect::ZoomWebView { cell, action } => match self.views.zoom_cell(cell, action) {
+                    Ok(Some(_)) => {}
+                    Ok(None) => {
+                        let message =
+                            "Could not zoom this website because its web view is unavailable."
+                                .to_string();
+                        warn!(cell, "could not zoom web view: view is unavailable");
+                        let _ = self.proxy.send_event(AppEvent::Notify(message));
+                    }
+                    Err(error) => {
+                        warn!(%error, cell, "could not zoom web view");
+                        let _ = self.proxy.send_event(AppEvent::Notify(format!(
+                            "Failed to zoom website: {error}"
+                        )));
+                    }
+                },
                 Effect::Quit => {
                     self.shutdown();
                     app.persist_now();
@@ -915,7 +931,7 @@ impl LinuxRuntime {
                     });
                     return glib::Propagation::Stop;
                 }
-                if ctrl && (0x31..=0x39).contains(&raw) {
+                if !state.scene.input_mode && ctrl && (0x31..=0x39).contains(&raw) {
                     drop(state);
                     let _ = proxy_key.send_event(AppEvent::Key {
                         key: Key::Digit(raw - 0x30),
@@ -925,7 +941,37 @@ impl LinuxRuntime {
                     });
                     return glib::Propagation::Stop;
                 }
-                if ctrl && (raw == 0x51 || raw == 0x71) {
+                if ctrl && matches!(raw, 0x2b | 0x3d | 0xffab) {
+                    drop(state);
+                    let _ = proxy_key.send_event(AppEvent::Key {
+                        key: Key::ZoomIn,
+                        ctrl,
+                        alt: false,
+                        repeat: false,
+                    });
+                    return glib::Propagation::Stop;
+                }
+                if ctrl && matches!(raw, 0x2d | 0xffad) {
+                    drop(state);
+                    let _ = proxy_key.send_event(AppEvent::Key {
+                        key: Key::ZoomOut,
+                        ctrl,
+                        alt: false,
+                        repeat: false,
+                    });
+                    return glib::Propagation::Stop;
+                }
+                if ctrl && raw == 0x30 {
+                    drop(state);
+                    let _ = proxy_key.send_event(AppEvent::Key {
+                        key: Key::ZoomReset,
+                        ctrl,
+                        alt: false,
+                        repeat: false,
+                    });
+                    return glib::Propagation::Stop;
+                }
+                if !state.scene.input_mode && ctrl && (raw == 0x51 || raw == 0x71) {
                     drop(state);
                     let _ = proxy_key.send_event(AppEvent::Quit);
                     return glib::Propagation::Stop;

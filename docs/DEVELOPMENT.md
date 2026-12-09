@@ -318,7 +318,10 @@ Run once with XWayland and once on native Wayland/Niri:
 - [ ] `Set web address...` loads a page; `https://` is added when omitted.
 - [ ] Cookie/session survives an application restart.
 - [ ] Click zooms; `Esc` leaves zoom; `F2` enables input; `Esc` in input mode
-      does not leave zoom.
+      does not leave zoom; mouse and keyboard reach the focused content.
+- [ ] `Ctrl++`, `Ctrl+-`, and `Ctrl+0` adjust web-cell zoom both inside and outside F2 mode.
+- [ ] Right-clicking a zoomed cell restores the other cells before opening its menu.
+- [ ] `Reload / restart cell` reloads web pages and restarts launched programs.
 - [ ] Captions appear/hide correctly; hover border is `#0078D7`.
 - [ ] Grid-size prompt accepts 3×4 and persists.
 - [ ] `Set name...`, `Clear cell`, `Exit` work.
@@ -338,6 +341,9 @@ The Windows backend was compile-verified on Linux but never executed:
 
 - [ ] Work-area sizing, taskbar avoidance, Per-Monitor V2 DPI changes.
 - [ ] WebView2 content creation, navigation, bounds, focus, input mode.
+- [ ] Website zoom shortcuts change WebView2 zoom both inside and outside F2 mode.
+- [ ] Right-clicking a zoomed cell restores the other cells before opening its menu.
+- [ ] Reload/restart works for web cells and launched programs after their window closes.
 - [ ] `SetParent` embedding, resize, restore, z-order.
 - [ ] Mouse picking, `WindowFromPoint`, UWP/`ApplicationFrameHost.exe` rejection.
 - [ ] Low-level keyboard hooks, `Alt+F4`, hook-failure fallback.
@@ -408,7 +414,7 @@ These are deliberate or accepted for `0.1.0`:
 
 - Windows runtime behaviour is unverified in the original environment.
 - No automated UI/integration tests on either platform.
-- Reload/back are not exposed in the UI; navigation is tracked and a changed
+- Back navigation is not exposed in the UI; navigation is tracked and a changed
   cell target reloads the webview.
 - Single primary-monitor wall; no multi-monitor tiling.
 - No custom application icon (the desktop entry uses a stock theme icon).

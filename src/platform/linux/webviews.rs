@@ -14,10 +14,11 @@ use tao::event_loop::EventLoopProxy;
 use wry::dpi::{LogicalPosition, LogicalSize};
 use wry::{Rect as WryRect, WebContext, WebView, WebViewBuilder, WebViewBuilderExtUnix};
 
-use crate::core::events::{AppEvent, OverlayMessage, Scene};
+use crate::core::events::{AppEvent, OverlayMessage, Scene, ZoomAction};
 use crate::core::layout::Rect;
 use crate::ui::parse_overlay_message;
 use crate::webview::manager::{self, WebCellSpec};
+use crate::webview::{parse_content_shortcut, CONTENT_SHORTCUTS_SCRIPT};
 
 struct ContentView {
     webview: WebView,
@@ -25,6 +26,7 @@ struct ContentView {
     visible: bool,
     interactive: bool,
     bounds: Rect,
+    zoom_factor: f64,
 }
 
 pub struct WebViews {
@@ -106,6 +108,7 @@ impl WebViews {
                             visible,
                             interactive: spec.interactive,
                             bounds: spec.bounds,
+                            zoom_factor: 1.0,
                         },
                     );
                 }
@@ -131,6 +134,7 @@ impl WebViews {
     ) -> Result<WebView> {
         let cell = spec.cell;
         let proxy = proxy.clone();
+        let shortcut_proxy = proxy.clone();
         let mut context = self.context.take().expect("web context");
         tracing::debug!(
             cell,
@@ -144,6 +148,17 @@ impl WebViews {
         let builder = WebViewBuilder::new_with_web_context(&mut context)
             .with_bounds(wry_rect(spec.bounds))
             .with_url(&spec.url)
+            .with_initialization_script(CONTENT_SHORTCUTS_SCRIPT)
+            .with_ipc_handler(move |request: wry::http::Request<String>| {
+                if let Some((key, ctrl)) = parse_content_shortcut(request.body()) {
+                    let _ = shortcut_proxy.send_event(AppEvent::Key {
+                        key,
+                        ctrl,
+                        alt: false,
+                        repeat: false,
+                    });
+                }
+            })
             .with_on_page_load_handler(|event, url| {
                 let stage = match event {
                     wry::PageLoadEvent::Started => "started",
@@ -263,6 +278,18 @@ impl WebViews {
                 view.webview.focus().ok();
             }
         }
+    }
+
+    pub fn zoom_cell(&mut self, cell: usize, action: ZoomAction) -> Result<Option<f64>> {
+        let Some(view) = self.content.get_mut(&cell) else {
+            return Ok(None);
+        };
+        let factor = manager::next_zoom_factor(view.zoom_factor, action);
+        view.webview
+            .zoom(factor)
+            .context("changing web view zoom")?;
+        view.zoom_factor = factor;
+        Ok(Some(factor))
     }
 
     pub fn clear(&mut self) {

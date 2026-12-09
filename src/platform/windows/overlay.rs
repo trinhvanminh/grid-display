@@ -183,7 +183,11 @@ impl DecorOverlay {
                 }
             }
 
-            if let Some(text) = &scene.toast {
+            let status = scene
+                .toast
+                .as_deref()
+                .or_else(|| scene.input_mode.then_some(config::INPUT_MODE_HINT));
+            if let Some(text) = status {
                 draw_toast(&mut canvas, text, scene.area, scale);
             }
         }
