@@ -93,6 +93,19 @@ It runs the test suite on `windows-latest`, builds
 `x86_64-pc-windows-msvc/release/grid-display.exe`, and keeps the artifact for
 seven days. Tagged releases remain the only source of official installers.
 
+### CI triggers and docs-only changes
+
+CI runs once per pull request and once on each push to `main`; pushes to a
+feature branch do not start a separate run. Newer pushes to the same pull
+request cancel the previous run.
+
+A `Detect changes` job decides whether the Linux and Windows jobs need to run.
+When a pull request only touches Markdown or `docs/`, those jobs are skipped.
+Skipped jobs satisfy required status checks, so the pull request can still be
+merged; this avoids the usual `paths-ignore` deadlock where a skipped workflow
+never reports its required checks. If change detection itself fails, the heavy
+jobs run anyway rather than being skipped.
+
 ---
 
 ## 3. First run
