@@ -10,14 +10,43 @@ on:
 
 permissions:
   contents: read
+  pull-requests: read
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 jobs:
+  # Docs-only changes skip the heavy Linux and Windows jobs. A skipped job is
+  # reported as "skipped", which still satisfies a required status check, so
+  # docs-only pull requests are not stuck waiting for checks that never run.
+  changes:
+    name: Detect changes
+    if: github.event_name != 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    outputs:
+      code: ${{ steps.filter.outputs.code }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - uses: dorny/paths-filter@v3
+        id: filter
+        with:
+          filters: |
+            code:
+              - '**'
+              - '!**/*.md'
+              - '!docs/**'
+              - '!LICENSE'
+
   linux:
     name: Linux (format, lint, test, build)
+    needs: changes
+    # Run on manual dispatch, when code changed, and when change detection
+    # itself failed (fail closed instead of skipping the real checks).
+    if: always() && (github.event_name == 'workflow_dispatch' || needs.changes.outputs.code != 'false')
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
@@ -51,6 +80,8 @@ jobs:
 
   windows:
     name: Windows (check, test, build)
+    needs: changes
+    if: always() && (github.event_name == 'workflow_dispatch' || needs.changes.outputs.code != 'false')
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
