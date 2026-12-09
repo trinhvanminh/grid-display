@@ -7,30 +7,35 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-09
+
 ### Added
 
-- Linux web pages support browser-style zoom in input mode: `Ctrl` + `+`/`-`,
-  `Ctrl` + `0`, `Ctrl` + scroll, and Zoom In / Zoom Out / Reset Zoom entries in
-  the WebKit context menu.
-- Integration tests in `tests/feature_smoke.rs` covering website setup, zoom,
-  F2 input mode, context-menu commands, layouts, persistence and startup flows.
-- `scripts/smoke-gui.sh`, an opt-in X11/XWayland smoke test driven by `xdotool`
-  that verifies live WebKitGTK input, page zoom and menu behavior. `--headless`
-  runs it inside Xvfb without taking over the desktop.
-- CI now runs the full test suite on `windows-latest`, and the on-demand
-  `Windows build` workflow produces a downloadable `.exe` for manual testing
-  without uploading artifacts from every CI run.
+- Enable SetProgram command based on external window embedding capability
+
 
 ### Fixed
 
-- Windows release builds are now a GUI subsystem executable, so launching the
-  app no longer opens a black console window. Debug builds keep the console for
-  logs. CI verifies the release executable's subsystem is GUI.
-- Because release builds have no console, a fatal startup error or panic now
-  shows a native Windows message box instead of failing silently.
-- Pointer and scroll input now reach the zoomed web page in `F2` input mode on
-  Linux. The capture layer previously kept its input region even when marked
-  pass-through, so it swallowed events meant for the web view.
+- *(windows)* Hide the console window in release builds
+
+- *(windows)* Report fatal errors with a message box when console is hidden
+
+
+### Documentation
+
+- Describe CI triggers and docs-only skip
+
+
+### Other
+
+- Publish nested Windows release artifacts
+
+
+
+- Upgrade actions to Node 24 runtimes
+
+
+
 
 ## [0.1.0] - 2026-12-09
 
