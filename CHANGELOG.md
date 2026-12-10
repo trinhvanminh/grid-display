@@ -7,6 +7,18 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-10
+
+### Fixed
+
+- Ensure correct window focus behavior in headless mode
+
+
+### Other
+
+- Improve embedded cell interactions and prevent recursion (#1)
+
+
 ## [0.2.0] - 2026-12-09
 
 ### Added
