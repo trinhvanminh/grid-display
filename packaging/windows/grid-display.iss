@@ -22,6 +22,14 @@
 #error MyAppVersion must be supplied by scripts/package-windows.ps1
 #endif
 
+#ifndef VCRedistPath
+#error VCRedistPath must be supplied by scripts/package-windows.ps1
+#endif
+
+#ifndef WebView2SetupPath
+#error WebView2SetupPath must be supplied by scripts/package-windows.ps1
+#endif
+
 [Setup]
 AppId={{5B8F9A0E-6F0B-4D4C-9A3E-2D7C1B5E8A41}
 AppName={#MyAppName}
@@ -52,15 +60,19 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 
 [Files]
-; The MSVC build links WebView2Loader statically, so only the executable is
-; required. The WebView2 runtime itself is provided by Microsoft Edge.
+; The MSVC build links WebView2Loader statically. The WebView2 runtime and
+; Visual C++ runtime are embedded only when they are not already installed.
 Source: "{#MyAppExePath}"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#VCRedistPath}"; DestDir: "{tmp}"; DestName: "vc_redist.x64.exe"; Flags: deleteafterinstall; Check: NeedsVCRuntime
+Source: "{#WebView2SetupPath}"; DestDir: "{tmp}"; DestName: "MicrosoftEdgeWebview2Setup.exe"; Flags: deleteafterinstall; Check: NeedsWebView2Runtime
 
 [Icons]
 Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"
 Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
 
 [Run]
+Filename: "{tmp}\vc_redist.x64.exe"; Parameters: "/quiet /norestart"; Description: "Installing Microsoft Visual C++ Redistributable"; Flags: waituntilterminated; Check: NeedsVCRuntime
+Filename: "{tmp}\MicrosoftEdgeWebview2Setup.exe"; Parameters: "/silent /install"; Description: "Installing Microsoft Edge WebView2 Runtime"; Flags: waituntilterminated; Check: NeedsWebView2Runtime
 Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent
 
 [Code]
@@ -91,21 +103,12 @@ begin
     and (Installed = 1);
 end;
 
-function PrepareToInstall(var NeedsRestart: Boolean): String;
+function NeedsVCRuntime: Boolean;
 begin
-  NeedsRestart := False;
-  Result := '';
-  if not WebView2RuntimeInstalled then
-    Result :=
-      'Microsoft Edge WebView2 Runtime was not found.' + #13#10#13#10 +
-      'Grid Display needs it to render web pages. Install the Evergreen WebView2 Runtime from' + #13#10 +
-      'https://developer.microsoft.com/microsoft-edge/webview2/ and run this setup again.';
-  if not VCRuntimeInstalled then
-  begin
-    if Result <> '' then
-      Result := Result + #13#10#13#10;
-    Result := Result +
-      'Microsoft Visual C++ 2015-2022 Redistributable (x64) was not found.' + #13#10#13#10 +
-      'Install it from https://aka.ms/vs/17/release/vc_redist.x64.exe and run this setup again.';
-  end;
+  Result := not VCRuntimeInstalled;
+end;
+
+function NeedsWebView2Runtime: Boolean;
+begin
+  Result := not WebView2RuntimeInstalled;
 end;

@@ -413,7 +413,7 @@ The Windows backend was compile-verified on Linux but never executed:
 - [ ] Low-level keyboard hooks, `Alt+F4`, hook-failure fallback.
 - [ ] Layered hover/toast/pick-tip rendering and click-through behaviour.
 - [ ] `SetThreadExecutionState` release on exit.
-- [ ] Inno Setup install, prerequisite checks, uninstall.
+- [ ] Inno Setup install, automatic prerequisite installation, uninstall.
 
 ---
 
@@ -468,7 +468,7 @@ default state is used.
   explanation.
 - Elevated targets cannot be embedded by a non-elevated instance (UIPI).
 - The MSVC Rust target links the C runtime dynamically. Targets need the VC++
-  redistributable; the installer checks for it.
+  redistributable; the installer embeds and installs it when missing.
 
 ---
 

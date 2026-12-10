@@ -231,8 +231,8 @@ Installer behaviour:
 
 - Per-machine install to `Program Files\Grid Display` (admin required).
 - Optional desktop shortcut.
-- Checks for WebView2 and the VC++ runtime before installing and explains where
-  to get them.
+- Downloads the WebView2 bootstrapper and VC++ x64 redistributable while
+  building, embeds them in the setup, and installs each one silently if missing.
 - Does not remove `%APPDATA%\GridDisplay` or `%LOCALAPPDATA%\GridDisplay` on
   uninstall, so user state survives a reinstall.
 
@@ -278,8 +278,7 @@ Expected: `VCRUNTIME140.dll`, `VCRUNTIME140_1.dll` and API-set CRT DLLs; no
 - [ ] Program embedding and window picking work.
 - [ ] State and cookies survive a restart.
 - [ ] Uninstall removes the program and leaves the state directories.
-- [ ] Installer refuses to run (with a useful message) when a prerequisite is
-      missing.
+- [ ] Installer installs missing WebView2 and VC++ prerequisites silently.
 
 Generate a checksum:
 

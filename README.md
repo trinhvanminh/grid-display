@@ -213,7 +213,8 @@ The target machine needs:
 - **Microsoft Visual C++ 2015–2022 Redistributable (x64)**, because the Rust
   MSVC target links the C runtime dynamically.
 
-The Inno Setup script checks for both and explains where to get them.
+The Inno Setup script downloads and embeds both prerequisites, then installs
+them silently when they are missing.
 
 ### Windows installer
 
@@ -224,10 +225,11 @@ executable first, then run this from PowerShell:
 .\scripts\package-windows.ps1
 ```
 
-The script reads the version from `Cargo.toml` and passes it to Inno Setup.
+The script reads the version from `Cargo.toml`, downloads and embeds the
+WebView2 and VC++ runtime installers, and passes everything to Inno Setup.
 The installer is written to `dist\windows\GridDisplay-<version>-x64-setup.exe`.
-It installs for all users, offers a desktop shortcut, checks for the WebView2
-runtime and VC++ redistributable, and explains where to get them if missing.
+It installs for all users, offers a desktop shortcut, and installs missing
+runtime prerequisites silently.
 
 ---
 
