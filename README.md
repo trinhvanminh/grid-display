@@ -258,7 +258,8 @@ the pull-request run. Repeated pushes to a PR cancel the previous run. Pull
 requests that only touch Markdown or `docs/` skip the Linux and Windows jobs;
 the skipped checks still satisfy the required checks, so those PRs merge
 normally. `.github/workflows/windows-build.yml` is a manual `workflow_dispatch`
-job that produces a downloadable Windows `.exe` for testing.
+job that uploads separate standalone `.exe` and Inno Setup installer artifacts
+for testing.
 `.github/workflows/release.yml` builds both artifacts and publishes a GitHub
 release when a `v*` tag is pushed. Review and test the workflows in your own
 repository before relying on them; they were not executed here.
@@ -323,6 +324,31 @@ structurally invalid state is recovered without failing to start:
 - Invalid grid sizes, layout numbers and cell counts are repaired.
 - Unknown fields in a cell are preserved on round-trip.
 - Saves are written to a temporary file and atomically renamed.
+
+### Reset saved layouts
+
+Close Grid Display before resetting its state. Back up and remove only
+`state.json` to reset the layouts and cells; the application creates a fresh
+default state the next time it starts.
+
+Linux (default XDG location; if `XDG_CONFIG_HOME` is set, use that directory
+instead of `~/.config`):
+
+```bash
+cp ~/.config/griddisplay/state.json ~/.config/griddisplay/state.json.bak
+rm ~/.config/griddisplay/state.json
+```
+
+Windows PowerShell:
+
+```powershell
+Copy-Item "$env:APPDATA\GridDisplay\state.json" "$env:APPDATA\GridDisplay\state.json.bak"
+Remove-Item "$env:APPDATA\GridDisplay\state.json"
+```
+
+This does not clear WebView cookies, local storage or sessions. To reset those
+as well, close the app and remove the separate WebView profile directory from
+the table above.
 
 ---
 

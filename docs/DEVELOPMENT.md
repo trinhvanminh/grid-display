@@ -80,18 +80,22 @@ isolated toolchain under `/tmp/opencode`; that is not required for normal work.
 ### On-demand Windows build from GitHub Actions
 
 CI only validates (format, lint, tests, build) and never uploads artifacts.
-When you need a real Windows executable to test by hand, run the
-`Windows build` workflow:
+When you need Windows binaries to test by hand, run the `Windows build`
+workflow:
 
 ```bash
 gh workflow run windows-build.yml
 gh run watch
 gh run download <run-id> -n grid-display-windows-exe
+gh run download <run-id> -n grid-display-windows-setup
 ```
 
-It runs the test suite on `windows-latest`, builds
-`x86_64-pc-windows-msvc/release/grid-display.exe`, and keeps the artifact for
-seven days. Tagged releases remain the only source of official installers.
+The workflow runs the test suite on `windows-latest`, builds the standalone
+`grid-display.exe` and the Inno Setup installer, and uploads them as separate
+artifacts with SHA-256 files. Both artifacts are kept for seven days. The
+standalone executable is convenient for testing; the setup artifact exercises
+installation and prerequisite handling. Tagged releases remain the only source
+of official installers.
 
 ### CI triggers and docs-only changes
 
