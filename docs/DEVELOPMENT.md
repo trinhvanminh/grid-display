@@ -80,18 +80,22 @@ isolated toolchain under `/tmp/opencode`; that is not required for normal work.
 ### On-demand Windows build from GitHub Actions
 
 CI only validates (format, lint, tests, build) and never uploads artifacts.
-When you need a real Windows executable to test by hand, run the
-`Windows build` workflow:
+When you need Windows binaries to test by hand, run the `Windows build`
+workflow:
 
 ```bash
 gh workflow run windows-build.yml
 gh run watch
 gh run download <run-id> -n grid-display-windows-exe
+gh run download <run-id> -n grid-display-windows-setup
 ```
 
-It runs the test suite on `windows-latest`, builds
-`x86_64-pc-windows-msvc/release/grid-display.exe`, and keeps the artifact for
-seven days. Tagged releases remain the only source of official installers.
+The workflow runs the test suite on `windows-latest`, builds the standalone
+`grid-display.exe` and the Inno Setup installer, and uploads them as separate
+artifacts with SHA-256 files. Both artifacts are kept for seven days. The
+standalone executable is convenient for testing; the setup artifact exercises
+installation and prerequisite handling. Tagged releases remain the only source
+of official installers.
 
 ### CI triggers and docs-only changes
 
@@ -382,7 +386,10 @@ Run once with XWayland and once on native Wayland/Niri:
 - [ ] `Set web address...` loads a page; `https://` is added when omitted.
 - [ ] Cookie/session survives an application restart.
 - [ ] Click zooms; `Esc` leaves zoom; `F2` enables input; `Esc` in input mode
-      does not leave zoom.
+      does not leave zoom; mouse and keyboard reach the focused content.
+- [ ] `Ctrl++`, `Ctrl+-`, and `Ctrl+0` adjust web-cell zoom both inside and outside F2 mode.
+- [ ] Right-clicking a zoomed cell restores the other cells before opening its menu.
+- [ ] `Reload / restart cell` reloads web pages and restarts launched programs.
 - [ ] Captions appear/hide correctly; hover border is `#0078D7`.
 - [ ] Grid-size prompt accepts 3×4 and persists.
 - [ ] `Set name...`, `Clear cell`, `Exit` work.
@@ -402,12 +409,15 @@ The Windows backend was compile-verified on Linux but never executed:
 
 - [ ] Work-area sizing, taskbar avoidance, Per-Monitor V2 DPI changes.
 - [ ] WebView2 content creation, navigation, bounds, focus, input mode.
+- [ ] Website zoom shortcuts change WebView2 zoom both inside and outside F2 mode.
+- [ ] Right-clicking a zoomed cell restores the other cells before opening its menu.
+- [ ] Reload/restart works for web cells and launched programs after their window closes.
 - [ ] `SetParent` embedding, resize, restore, z-order.
 - [ ] Mouse picking, `WindowFromPoint`, UWP/`ApplicationFrameHost.exe` rejection.
 - [ ] Low-level keyboard hooks, `Alt+F4`, hook-failure fallback.
 - [ ] Layered hover/toast/pick-tip rendering and click-through behaviour.
 - [ ] `SetThreadExecutionState` release on exit.
-- [ ] Inno Setup install, prerequisite checks, uninstall.
+- [ ] Inno Setup install, automatic prerequisite installation, uninstall.
 
 ---
 
@@ -462,7 +472,7 @@ default state is used.
   explanation.
 - Elevated targets cannot be embedded by a non-elevated instance (UIPI).
 - The MSVC Rust target links the C runtime dynamically. Targets need the VC++
-  redistributable; the installer checks for it.
+  redistributable; the installer embeds and installs it when missing.
 
 ---
 

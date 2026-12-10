@@ -8,6 +8,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
+use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
@@ -30,6 +31,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 use crate::core::cell::CellKind;
+use crate::core::config::APP_NAME;
 use crate::core::events::Scene;
 use crate::core::layout::Rect;
 
@@ -38,6 +40,7 @@ const EXE_MATCH_DELAY: Duration = Duration::from_millis(700);
 const STARTING_STATUS: &str = "Starting program...";
 const NO_WINDOW_STATUS: &str = "No window was found for this program.";
 const CLOSED_STATUS: &str = "Window closed.";
+const SELF_WINDOW_STATUS: &str = "Grid Display cannot be embedded inside itself.";
 
 #[derive(Clone, Debug)]
 pub(crate) struct WindowInfo {
@@ -303,7 +306,9 @@ impl ProgramManager {
             .and_then(|(pending_cell, hwnd)| (pending_cell == cell).then_some(hwnd));
 
         if let Some(hwnd) = pending {
-            let valid = unsafe { IsWindow(Some(hwnd)).as_bool() };
+            let window_exists = unsafe { IsWindow(Some(hwnd)).as_bool() };
+            let self_window = window_exists && is_own_window(hwnd);
+            let valid = window_exists && !self_window;
             self.instances.insert(
                 cell,
                 Instance {
@@ -327,7 +332,14 @@ impl ProgramManager {
             return if valid {
                 Vec::new()
             } else {
-                vec![(cell, Some(CLOSED_STATUS.to_string()))]
+                vec![(
+                    cell,
+                    Some(if self_window {
+                        SELF_WINDOW_STATUS.to_string()
+                    } else {
+                        CLOSED_STATUS.to_string()
+                    }),
+                )]
             };
         }
 
@@ -335,6 +347,9 @@ impl ProgramManager {
     }
 
     fn launch(&mut self, cell: usize, target: &str) -> Vec<(usize, Option<String>)> {
+        if is_grid_display_executable(Path::new(target)) {
+            return vec![(cell, Some(SELF_WINDOW_STATUS.to_string()))];
+        }
         let path = Path::new(target);
         let mut command = if path.is_file() {
             Command::new(path)
@@ -419,6 +434,9 @@ impl Drop for ProgramManager {
 fn embed(hwnd: HWND, main: HWND, bounds: Rect, scale: f64) -> Result<SavedWindow> {
     if !unsafe { IsWindow(Some(hwnd)).as_bool() } {
         anyhow::bail!("window is no longer available");
+    }
+    if is_own_window(hwnd) {
+        anyhow::bail!("{SELF_WINDOW_STATUS}");
     }
     let style = unsafe { GetWindowLongPtrW(hwnd, GWL_STYLE) };
     let ex_style = unsafe { GetWindowLongPtrW(hwnd, GWL_EXSTYLE) };
@@ -626,7 +644,7 @@ fn find_window(
         let Some(window_pid) = window_pid(hwnd) else {
             continue;
         };
-        if window_pid == own_pid {
+        if window_pid == own_pid || window_title(hwnd).trim().eq_ignore_ascii_case(APP_NAME) {
             continue;
         }
         let class = window_class(hwnd);
@@ -634,6 +652,12 @@ fn find_window(
             continue;
         }
         if window_pid == pid {
+            if executable_path(window_pid)
+                .as_deref()
+                .is_some_and(|path| is_grid_display_executable(Path::new(path)))
+            {
+                continue;
+            }
             return Some(hwnd);
         }
         if allow_exe_match {
@@ -644,6 +668,9 @@ fn find_window(
                 continue;
             }
             if let Some(exe) = executable_path(window_pid) {
+                if is_grid_display_executable(Path::new(&exe)) {
+                    continue;
+                }
                 let exe_name = Path::new(&exe)
                     .file_name()
                     .map(|name| name.to_string_lossy().to_ascii_lowercase());
@@ -682,9 +709,41 @@ pub(crate) fn window_info(hwnd: HWND) -> Option<WindowInfo> {
 
 /// Reject a window that belongs to Grid Display itself.
 pub(crate) fn is_own_window(hwnd: HWND) -> bool {
-    window_pid(hwnd)
-        .map(|pid| pid == unsafe { GetCurrentProcessId() })
-        .unwrap_or(true)
+    let Some(pid) = window_pid(hwnd) else {
+        return true;
+    };
+    pid == unsafe { GetCurrentProcessId() }
+        || window_title(hwnd).trim().eq_ignore_ascii_case(APP_NAME)
+        || executable_path(pid)
+            .as_deref()
+            .is_some_and(|path| is_grid_display_executable(Path::new(path)))
+}
+
+fn is_grid_display_executable(path: &Path) -> bool {
+    let name_matches = path.file_name().is_some_and(|name| {
+        let name = name.to_string_lossy();
+        name.eq_ignore_ascii_case("grid-display.exe") || name.eq_ignore_ascii_case("grid-display")
+    });
+    if name_matches {
+        return true;
+    }
+
+    static CURRENT_EXECUTABLE: OnceLock<Option<String>> = OnceLock::new();
+    let current = CURRENT_EXECUTABLE.get_or_init(|| {
+        std::env::current_exe()
+            .ok()
+            .map(|path| normalized_path(&path))
+    });
+    current
+        .as_deref()
+        .is_some_and(|current| current == normalized_path(path))
+}
+
+fn normalized_path(path: &Path) -> String {
+    path.canonicalize()
+        .unwrap_or_else(|_| path.to_path_buf())
+        .to_string_lossy()
+        .to_ascii_lowercase()
 }
 
 pub(crate) fn root_window(hwnd: HWND) -> HWND {
@@ -756,4 +815,29 @@ fn top_level_windows() -> Vec<HWND> {
         let _ = EnumWindows(Some(collect), LPARAM(&mut list as *mut _ as isize));
     }
     list
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_grid_display_executable;
+    use std::path::Path;
+
+    #[test]
+    fn identifies_grid_display_executable_names_case_insensitively() {
+        assert!(is_grid_display_executable(Path::new(
+            r"C:\Apps\GRID-DISPLAY.EXE"
+        )));
+        assert!(is_grid_display_executable(Path::new(
+            r"C:\Apps\Grid-Display"
+        )));
+        assert!(!is_grid_display_executable(Path::new(
+            r"C:\Apps\notepad.exe"
+        )));
+    }
+
+    #[test]
+    fn identifies_the_current_executable_even_if_renamed() {
+        let current = std::env::current_exe().expect("test executable path");
+        assert!(is_grid_display_executable(&current));
+    }
 }

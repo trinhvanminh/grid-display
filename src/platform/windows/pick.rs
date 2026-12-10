@@ -118,7 +118,7 @@ fn resolve_and_report(point: POINT) {
     }
     let root = programs::root_window(hwnd);
     if programs::is_own_window(root) {
-        notify_and_cancel("That window belongs to Grid Display.");
+        notify_and_cancel("Grid Display cannot be picked as a cell.");
         return;
     }
     let Some(info) = programs::window_info(root) else {

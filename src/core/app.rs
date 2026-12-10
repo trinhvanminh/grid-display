@@ -11,7 +11,7 @@ use crate::core::config::{
 };
 use crate::core::events::{
     AppEvent, CellView, Effect, Key, MenuCommand, MenuItem, MenuRequest, MouseButton, OverlayKind,
-    PromptInitial, PromptKind, PromptRequest, RuntimeState, Scene,
+    PromptInitial, PromptKind, PromptRequest, RuntimeState, Scene, ZoomAction,
 };
 use crate::core::layout::{clamp_grid, compute_grid, compute_zoom, hit_test, Rect};
 use crate::core::persistence::Persistence;
@@ -199,7 +199,12 @@ impl App {
 
         if let Some(zoomed) = self.runtime.zoom {
             if button == MouseButton::Right {
-                return self.show_menu(zoomed, x, y);
+                self.runtime.zoom = None;
+                self.runtime.input_mode = false;
+                let effects = self.show_menu(zoomed, x, y);
+                return std::iter::once(Effect::Scene(self.scene()))
+                    .chain(effects)
+                    .collect();
             }
             if button == MouseButton::Left {
                 return self.exit_zoom();
@@ -244,7 +249,7 @@ impl App {
             self.runtime.input_mode = false;
             self.runtime.hover = None;
             self.toast(VIEW_MODE_HINT);
-            vec![Effect::FocusMain, Effect::Scene(self.scene())]
+            vec![Effect::Scene(self.scene()), Effect::FocusMain]
         } else {
             Vec::new()
         }
@@ -269,17 +274,17 @@ impl App {
                 } else {
                     self.toast(VIEW_MODE_HINT);
                 }
-                let effects = if self.runtime.input_mode {
-                    vec![Effect::FocusContent {
-                        cell: self.runtime.zoom.unwrap_or(0),
-                        input: true,
-                    }]
+                if self.runtime.input_mode {
+                    vec![
+                        Effect::Scene(self.scene()),
+                        Effect::FocusContent {
+                            cell: self.runtime.zoom.unwrap_or(0),
+                            input: true,
+                        },
+                    ]
                 } else {
-                    vec![Effect::FocusMain]
-                };
-                let mut effects = effects;
-                effects.push(Effect::Scene(self.scene()));
-                effects
+                    vec![Effect::Scene(self.scene()), Effect::FocusMain]
+                }
             }
             Key::Escape => {
                 if self.runtime.input_mode {
@@ -290,7 +295,28 @@ impl App {
                 }
                 Vec::new()
             }
-            Key::Digit(n) if ctrl && (1..=9).contains(&n) => self.switch_layout(n),
+            Key::ZoomIn | Key::ZoomOut | Key::ZoomReset if ctrl => {
+                let Some(cell) = self.runtime.zoom else {
+                    return Vec::new();
+                };
+                if self.state.cell(cell).map(Cell::kind) != Some(CellKind::Web) {
+                    return Vec::new();
+                }
+                let action = match key {
+                    Key::ZoomIn => ZoomAction::In,
+                    Key::ZoomOut => ZoomAction::Out,
+                    Key::ZoomReset => ZoomAction::Reset,
+                    _ => unreachable!(),
+                };
+                self.toast("Website zoom changed");
+                vec![
+                    Effect::ZoomWebView { cell, action },
+                    Effect::Scene(self.scene()),
+                ]
+            }
+            Key::Digit(n) if ctrl && !self.runtime.input_mode && (1..=9).contains(&n) => {
+                self.switch_layout(n)
+            }
             _ => Vec::new(),
         }
     }
@@ -329,7 +355,10 @@ impl App {
                 enabled: match command {
                     MenuCommand::SetProgram => self.capabilities.can_embed_external_windows,
                     MenuCommand::PickWindow => self.capabilities.can_pick_external_windows,
-                    MenuCommand::ClearCell => !empty,
+                    MenuCommand::ReloadCell | MenuCommand::ClearCell => !empty,
+                    MenuCommand::ZoomIn | MenuCommand::ZoomOut | MenuCommand::ResetZoom => {
+                        self.state.cell(cell).map(Cell::kind) == Some(CellKind::Web)
+                    }
                     _ => true,
                 },
             })
@@ -421,6 +450,47 @@ impl App {
                     kind: PromptKind::Name,
                     initial: PromptInitial::Text(initial),
                 })]
+            }
+            MenuCommand::ReloadCell => {
+                if self
+                    .state
+                    .cell(cell)
+                    .map(Cell::kind)
+                    .unwrap_or(CellKind::Empty)
+                    == CellKind::Empty
+                {
+                    return Vec::new();
+                }
+                self.runtime.overlay = None;
+                self.overlay_cell = None;
+                self.runtime.status.remove(&cell);
+                self.toast("Reloading cell");
+                vec![
+                    Effect::CloseOverlay,
+                    Effect::ResetCell { cell },
+                    Effect::FocusMain,
+                    Effect::Scene(self.scene()),
+                ]
+            }
+            MenuCommand::ZoomIn | MenuCommand::ZoomOut | MenuCommand::ResetZoom => {
+                if self.state.cell(cell).map(Cell::kind) != Some(CellKind::Web) {
+                    return Vec::new();
+                }
+                self.runtime.overlay = None;
+                self.overlay_cell = None;
+                let action = match command {
+                    MenuCommand::ZoomIn => ZoomAction::In,
+                    MenuCommand::ZoomOut => ZoomAction::Out,
+                    MenuCommand::ResetZoom => ZoomAction::Reset,
+                    _ => unreachable!(),
+                };
+                self.toast("Website zoom changed");
+                vec![
+                    Effect::CloseOverlay,
+                    Effect::ZoomWebView { cell, action },
+                    Effect::FocusMain,
+                    Effect::Scene(self.scene()),
+                ]
             }
             MenuCommand::ClearCell => {
                 self.runtime.overlay = None;
@@ -727,14 +797,110 @@ mod tests {
                 input: true
             }
         )));
+        let scene = effects
+            .iter()
+            .position(|effect| matches!(effect, Effect::Scene(_)))
+            .unwrap();
+        let focus = effects
+            .iter()
+            .position(|effect| matches!(effect, Effect::FocusContent { input: true, .. }))
+            .unwrap();
+        assert!(scene < focus);
 
-        app.handle(AppEvent::Key {
+        let effects = app.handle(AppEvent::Key {
             key: Key::F2,
             ctrl: false,
             alt: false,
             repeat: false,
         });
         assert!(!app.runtime.input_mode);
+        let scene = effects
+            .iter()
+            .position(|effect| matches!(effect, Effect::Scene(_)))
+            .unwrap();
+        let focus = effects
+            .iter()
+            .position(|effect| matches!(effect, Effect::FocusMain))
+            .unwrap();
+        assert!(scene < focus);
+    }
+
+    #[test]
+    fn right_clicking_zoomed_cell_restores_grid_before_menu() {
+        let (mut app, _dir) = test_app();
+        app.state.cell_mut(0).unwrap().kind = "web".into();
+        app.state.cell_mut(0).unwrap().target = "https://example.com".into();
+        app.runtime.zoom = Some(0);
+
+        let effects = app.handle(AppEvent::PointerPressed {
+            x: 100.0,
+            y: 100.0,
+            button: MouseButton::Right,
+        });
+
+        assert_eq!(app.runtime.zoom, None);
+        assert!(matches!(
+            &effects[0],
+            Effect::Scene(scene)
+                if scene.zoom.is_none() && scene.cells.iter().all(|cell| cell.visible)
+        ));
+        assert!(effects
+            .iter()
+            .any(|effect| matches!(effect, Effect::ShowMenu(_))));
+    }
+
+    #[test]
+    fn reload_cell_resets_runtime_content_without_clearing_cell_config() {
+        let (mut app, _dir) = test_app();
+        let cell = app.state.cell_mut(0).unwrap();
+        *cell = Cell::web("https://example.com");
+        app.runtime.overlay = Some(OverlayKind::Menu);
+        app.overlay_cell = Some(0);
+
+        let effects = app.handle(AppEvent::MenuCommand(MenuCommand::ReloadCell));
+
+        assert!(effects
+            .iter()
+            .any(|effect| matches!(effect, Effect::ResetCell { cell: 0 })));
+        assert!(app.state.cell(0).unwrap().kind() == CellKind::Web);
+        assert!(app.state.cell(0).unwrap().target == "https://example.com");
+    }
+
+    #[test]
+    fn website_zoom_shortcuts_work_in_and_outside_input_mode() {
+        let (mut app, _dir) = test_app();
+        app.state.cell_mut(0).unwrap().kind = "web".into();
+        app.state.cell_mut(0).unwrap().target = "https://example.com".into();
+        app.runtime.zoom = Some(0);
+
+        let effects = app.handle(AppEvent::Key {
+            key: Key::ZoomIn,
+            ctrl: true,
+            alt: false,
+            repeat: false,
+        });
+        assert!(effects.iter().any(|effect| matches!(
+            effect,
+            Effect::ZoomWebView {
+                cell: 0,
+                action: ZoomAction::In
+            }
+        )));
+
+        app.runtime.input_mode = true;
+        let effects = app.handle(AppEvent::Key {
+            key: Key::ZoomOut,
+            ctrl: true,
+            alt: false,
+            repeat: false,
+        });
+        assert!(effects.iter().any(|effect| matches!(
+            effect,
+            Effect::ZoomWebView {
+                cell: 0,
+                action: ZoomAction::Out
+            }
+        )));
     }
 
     #[test]
@@ -758,7 +924,6 @@ mod tests {
         let (mut app, _dir) = test_app();
         app.state.cell_mut(0).unwrap().kind = "web".into();
         app.runtime.zoom = Some(0);
-        app.runtime.input_mode = true;
         let effects = app.handle(AppEvent::Key {
             key: Key::Digit(3),
             ctrl: true,
@@ -772,6 +937,24 @@ mod tests {
         let layout = app.state.layout(3).unwrap();
         assert_eq!((layout.rows, layout.cols), (2, 2));
         assert_eq!(layout.cells.len(), 4);
+    }
+
+    #[test]
+    fn ctrl_number_is_not_intercepted_in_input_mode() {
+        let (mut app, _dir) = test_app();
+        app.runtime.zoom = Some(0);
+        app.runtime.input_mode = true;
+
+        let effects = app.handle(AppEvent::Key {
+            key: Key::Digit(3),
+            ctrl: true,
+            alt: false,
+            repeat: false,
+        });
+
+        assert!(effects.is_empty());
+        assert_eq!(app.state.current, 1);
+        assert_eq!(app.runtime.zoom, Some(0));
     }
 
     #[test]

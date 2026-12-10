@@ -27,10 +27,46 @@ jobs:
       - name: Release build
         run: cargo build --target x86_64-pc-windows-msvc --release
 
+      - name: Install Inno Setup
+        run: choco install innosetup --yes --no-progress
+
+      - name: Build installer
+        shell: pwsh
+        run: ./scripts/package-windows.ps1
+
+      - name: Write checksums
+        shell: pwsh
+        run: |
+          $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
+          $files = @(
+            "target\x86_64-pc-windows-msvc\release\grid-display.exe",
+            "dist\windows\GridDisplay-$version-x64-setup.exe"
+          )
+          foreach ($file in $files) {
+            if (-not (Test-Path $file)) {
+              throw "Missing artifact: $file"
+            }
+            $hash = (Get-FileHash -Algorithm SHA256 $file).Hash.ToLower()
+            $name = Split-Path $file -Leaf
+            "$hash  $name" | Out-File -Encoding ascii "$($file).sha256"
+          }
+
       - name: Upload executable
         uses: actions/upload-artifact@v7
         with:
           name: grid-display-windows-exe
-          path: target/x86_64-pc-windows-msvc/release/grid-display.exe
+          path: |
+            target/x86_64-pc-windows-msvc/release/grid-display.exe
+            target/x86_64-pc-windows-msvc/release/grid-display.exe.sha256
+          retention-days: 7
+          if-no-files-found: error
+
+      - name: Upload installer
+        uses: actions/upload-artifact@v7
+        with:
+          name: grid-display-windows-setup
+          path: |
+            dist/windows/GridDisplay-*-x64-setup.exe
+            dist/windows/GridDisplay-*-x64-setup.exe.sha256
           retention-days: 7
           if-no-files-found: error

@@ -33,7 +33,10 @@ The core has no Win32, X11 or GTK dependencies and is unit-tested on any host.
 - **Zoom:** click a cell to fill the grid area; captions and other cells hide,
   while web pages and program state stay alive.
 - **Input mode:** while zoomed, `F2` toggles keyboard/mouse input to the content;
+  browser zoom shortcuts `Ctrl++`, `Ctrl+-` and `Ctrl+0` work in both modes;
   `Esc` leaves zoom only when input mode is off.
+- **Website zoom:** `Ctrl++`, `Ctrl+-` and `Ctrl+0` zoom/reset the selected web
+  cell whether or not F2 input mode is active.
 - **Nine layouts:** `Ctrl+1` … `Ctrl+9`, created on demand as empty 2 × 2 grids.
 - Dark in-window context menu with the shared menu/prompt overlays.
 - Toast messages in the bottom-centre of the screen.
@@ -210,7 +213,8 @@ The target machine needs:
 - **Microsoft Visual C++ 2015–2022 Redistributable (x64)**, because the Rust
   MSVC target links the C runtime dynamically.
 
-The Inno Setup script checks for both and explains where to get them.
+The Inno Setup script downloads and embeds both prerequisites, then installs
+them silently when they are missing.
 
 ### Windows installer
 
@@ -221,10 +225,11 @@ executable first, then run this from PowerShell:
 .\scripts\package-windows.ps1
 ```
 
-The script reads the version from `Cargo.toml` and passes it to Inno Setup.
+The script reads the version from `Cargo.toml`, downloads and embeds the
+WebView2 and VC++ runtime installers, and passes everything to Inno Setup.
 The installer is written to `dist\windows\GridDisplay-<version>-x64-setup.exe`.
-It installs for all users, offers a desktop shortcut, checks for the WebView2
-runtime and VC++ redistributable, and explains where to get them if missing.
+It installs for all users, offers a desktop shortcut, and installs missing
+runtime prerequisites silently.
 
 ---
 
@@ -253,7 +258,8 @@ the pull-request run. Repeated pushes to a PR cancel the previous run. Pull
 requests that only touch Markdown or `docs/` skip the Linux and Windows jobs;
 the skipped checks still satisfy the required checks, so those PRs merge
 normally. `.github/workflows/windows-build.yml` is a manual `workflow_dispatch`
-job that produces a downloadable Windows `.exe` for testing.
+job that uploads separate standalone `.exe` and Inno Setup installer artifacts
+for testing.
 `.github/workflows/release.yml` builds both artifacts and publishes a GitHub
 release when a `v*` tag is pushed. Review and test the workflows in your own
 repository before relying on them; they were not executed here.
@@ -273,7 +279,8 @@ repository before relying on them; they were not executed here.
 | `Ctrl` + scroll in input mode | Zoom the web page in / out |
 | `Esc` while zoomed, input mode off | Leave zoom |
 | `Esc` while input mode on | Sent to the content, does not leave zoom |
-| `Ctrl+1` … `Ctrl+9` | Switch to that layout |
+| `Ctrl++`, `Ctrl+-`, `Ctrl+0` on a zoomed web cell | Website zoom in, zoom out, reset, including in F2 mode |
+| `Ctrl+1` … `Ctrl+9` outside input mode | Switch to that layout |
 | `Alt+F4` (Windows) / native close (Linux) | Exit |
 
 Context menu:
@@ -282,6 +289,8 @@ Context menu:
 - `Set program...`
 - `Pick open window...`
 - `Set name...`
+- `Reload / restart cell`
+- `Zoom in`, `Zoom out`, `Reset website zoom` (web cells)
 - `Clear cell`
 - `Grid size (rows, columns)...`
 - `Exit`
@@ -315,6 +324,31 @@ structurally invalid state is recovered without failing to start:
 - Invalid grid sizes, layout numbers and cell counts are repaired.
 - Unknown fields in a cell are preserved on round-trip.
 - Saves are written to a temporary file and atomically renamed.
+
+### Reset saved layouts
+
+Close Grid Display before resetting its state. Back up and remove only
+`state.json` to reset the layouts and cells; the application creates a fresh
+default state the next time it starts.
+
+Linux (default XDG location; if `XDG_CONFIG_HOME` is set, use that directory
+instead of `~/.config`):
+
+```bash
+cp ~/.config/griddisplay/state.json ~/.config/griddisplay/state.json.bak
+rm ~/.config/griddisplay/state.json
+```
+
+Windows PowerShell:
+
+```powershell
+Copy-Item "$env:APPDATA\GridDisplay\state.json" "$env:APPDATA\GridDisplay\state.json.bak"
+Remove-Item "$env:APPDATA\GridDisplay\state.json"
+```
+
+This does not clear WebView cookies, local storage or sessions. To reset those
+as well, close the app and remove the separate WebView profile directory from
+the table above.
 
 ---
 

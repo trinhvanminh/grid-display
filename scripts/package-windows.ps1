@@ -1,3 +1,7 @@
+param(
+    [string]$ExecutablePath
+)
+
 $ErrorActionPreference = 'Stop'
 
 $root = Split-Path -Parent $PSScriptRoot
@@ -22,8 +26,47 @@ if (-not $iscc) {
     throw 'ISCC.exe not found. Install Inno Setup 6.3 or newer.'
 }
 
+$prerequisitesDir = Join-Path $root 'dist\windows\prerequisites'
+New-Item -ItemType Directory -Force -Path $prerequisitesDir | Out-Null
+
+$vcRedistPath = Join-Path $prerequisitesDir 'vc_redist.x64.exe'
+$webView2Path = Join-Path $prerequisitesDir 'MicrosoftEdgeWebview2Setup.exe'
+
+function Download-Prerequisite {
+    param(
+        [Parameter(Mandatory)]
+        [string]$Uri,
+        [Parameter(Mandatory)]
+        [string]$Destination
+    )
+
+    if (-not (Test-Path $Destination)) {
+        Write-Host "Downloading prerequisite: $([System.IO.Path]::GetFileName($Destination))"
+        [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+        Invoke-WebRequest -UseBasicParsing -Uri $Uri -OutFile $Destination
+    }
+
+    if ((Get-Item $Destination).Length -le 1024) {
+        throw "Downloaded prerequisite is invalid: $Destination"
+    }
+}
+
+Download-Prerequisite `
+    -Uri 'https://aka.ms/vs/17/release/vc_redist.x64.exe' `
+    -Destination $vcRedistPath
+Download-Prerequisite `
+    -Uri 'https://go.microsoft.com/fwlink/p/?LinkId=2124703' `
+    -Destination $webView2Path
+
 $scriptPath = Join-Path $root 'packaging\windows\grid-display.iss'
-& $iscc "/DMyAppVersion=$version" $scriptPath
+$defines = @("/DMyAppVersion=$version")
+if ($ExecutablePath) {
+    $resolvedExecutable = Resolve-Path -LiteralPath $ExecutablePath
+    $defines += "/DMyAppExePath=$($resolvedExecutable.Path)"
+}
+$defines += "/DVCRedistPath=$vcRedistPath"
+$defines += "/DWebView2SetupPath=$webView2Path"
+& $iscc @defines $scriptPath
 if ($LASTEXITCODE -ne 0) {
     throw "Inno Setup compiler failed with exit code $LASTEXITCODE"
 }
