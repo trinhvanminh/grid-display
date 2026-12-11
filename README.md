@@ -279,6 +279,8 @@ Context menu:
 - `Set name...`
 - `Reload / restart cell`
 - `Zoom in`, `Zoom out`, `Reset website zoom` (web cells)
+- WebView2 `Grid Display` submenu: zoom controls, `Open developer tools`, and
+  `Toggle input mode (F2)`; the native browser context menu remains enabled.
 - `Clear cell`
 - `Grid size (rows, columns)...`
 - `Exit`

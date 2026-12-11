@@ -13,8 +13,9 @@ use tao::window::Window;
 use webview2_com::{
     ContextMenuRequestedEventHandler, CustomItemSelectedEventHandler,
     Microsoft::Web::WebView2::Win32::{
-        ICoreWebView2Environment9, ICoreWebView2_11, COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_COMMAND,
-        COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_SEPARATOR, COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_SUBMENU,
+        ICoreWebView2, ICoreWebView2Environment9, ICoreWebView2_11,
+        COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_COMMAND, COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_SEPARATOR,
+        COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_SUBMENU,
     },
 };
 use windows::core::{Interface, HSTRING, PCWSTR};
@@ -170,6 +171,7 @@ impl WebViews {
             .with_initialization_script(CONTENT_SHORTCUTS_SCRIPT)
             .with_default_context_menus(true)
             .with_browser_accelerator_keys(true)
+            .with_devtools(true)
             .with_ipc_handler(move |request: wry::http::Request<String>| {
                 if let Some((key, ctrl)) = parse_content_shortcut(request.body()) {
                     let _ = shortcut_proxy.send_event(AppEvent::Key {
@@ -360,10 +362,16 @@ fn install_grid_context_menu(webview: &WebView, proxy: &EventLoopProxy<AppEvent>
         .webview()
         .cast::<ICoreWebView2_11>()
         .context("WebView2 runtime does not support context menu events")?;
+    let devtools_core = webview
+        .webview()
+        .cast::<ICoreWebView2>()
+        .context("WebView2 runtime does not support developer tools")?;
     let proxy = proxy.clone();
     let handler = ContextMenuRequestedEventHandler::create(Box::new(move |_, args| {
         if let Some(args) = args {
-            if let Err(error) = append_grid_context_menu(&environment, &args, &proxy) {
+            if let Err(error) =
+                append_grid_context_menu(&environment, &args, &proxy, &devtools_core)
+            {
                 tracing::warn!(%error, "could not add Grid Display context menu items");
             }
         }
@@ -381,6 +389,7 @@ fn append_grid_context_menu(
     environment: &ICoreWebView2Environment9,
     args: &webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2ContextMenuRequestedEventArgs,
     proxy: &EventLoopProxy<AppEvent>,
+    devtools_core: &ICoreWebView2,
 ) -> windows::core::Result<()> {
     unsafe {
         let menu_items = args.MenuItems()?;
@@ -429,16 +438,42 @@ fn append_grid_context_menu(
             true,
             proxy,
         )?;
+        add_devtools_context_item(environment, &items, 3, devtools_core)?;
         add_grid_context_item(
             environment,
             &items,
-            3,
+            4,
             "Toggle input mode (F2)",
             Key::F2,
             false,
             proxy,
         )?;
         menu_items.InsertValueAtIndex(count + 1, &submenu)?;
+    }
+    Ok(())
+}
+
+fn add_devtools_context_item(
+    environment: &ICoreWebView2Environment9,
+    items: &webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2ContextMenuItemCollection,
+    index: u32,
+    webview: &ICoreWebView2,
+) -> windows::core::Result<()> {
+    let label = HSTRING::from("Open developer tools");
+    unsafe {
+        let item = environment.CreateContextMenuItem(
+            PCWSTR(label.as_ptr()),
+            None,
+            COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_COMMAND,
+        )?;
+        let webview = webview.clone();
+        let handler = CustomItemSelectedEventHandler::create(Box::new(move |_, _| {
+            webview.OpenDevToolsWindow()?;
+            Ok(())
+        }));
+        let mut token = 0;
+        item.add_CustomItemSelected(&handler, &mut token)?;
+        items.InsertValueAtIndex(index, &item)?;
     }
     Ok(())
 }

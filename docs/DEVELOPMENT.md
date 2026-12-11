@@ -337,10 +337,12 @@ Run once with XWayland and once on native Wayland/Niri:
 
 ### Windows manual matrix (must be completed by you)
 
-The Windows backend was compile-verified on Linux but never executed:
+The Windows backend builds on Windows, but these behaviors still need manual verification:
 
 - [ ] Work-area sizing, taskbar avoidance, Per-Monitor V2 DPI changes.
-- [ ] WebView2 content creation, navigation, bounds, focus, input mode.
+- [ ] WebView2 content creation, navigation, bounds, focus, and F2 toggling in both directions.
+- [ ] Right-click a URL cell: native WebView2 context actions remain present alongside Grid Display actions.
+- [ ] `Grid Display > Open developer tools` opens WebView2 DevTools in a release build.
 - [ ] Website zoom shortcuts change WebView2 zoom both inside and outside F2 mode.
 - [ ] Right-clicking a zoomed cell restores the other cells before opening its menu.
 - [ ] Reload/restart works for web cells and launched programs after their window closes.
