@@ -10,12 +10,23 @@ use std::path::Path;
 use anyhow::{Context, Result};
 use tao::event_loop::EventLoopProxy;
 use tao::window::Window;
+use webview2_com::{
+    ContextMenuRequestedEventHandler, CustomItemSelectedEventHandler,
+    Microsoft::Web::WebView2::Win32::{
+        ICoreWebView2, ICoreWebView2Environment9, ICoreWebView2_11,
+        COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_COMMAND,
+    },
+};
+use windows::core::{Interface, HSTRING, PCWSTR};
 use windows::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, SetFocus};
 use windows::Win32::UI::WindowsAndMessaging::{
     SetWindowPos, HWND_TOP, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
 };
 use wry::dpi::{LogicalPosition, LogicalSize};
-use wry::{Rect as WryRect, WebContext, WebView, WebViewBuilder, WebViewExtWindows};
+use wry::{
+    Rect as WryRect, WebContext, WebView, WebViewBuilder, WebViewBuilderExtWindows,
+    WebViewExtWindows,
+};
 
 use crate::core::events::{AppEvent, OverlayMessage, Scene};
 use crate::core::layout::Rect;
@@ -152,6 +163,8 @@ impl WebViews {
             .with_bounds(wry_rect(spec.bounds))
             .with_url(&spec.url)
             .with_focused(false)
+            .with_default_context_menus(true)
+            .with_devtools(true)
             .with_navigation_handler(move |url| {
                 if !url.starts_with("about:")
                     && !url.starts_with("data:")
@@ -163,7 +176,11 @@ impl WebViews {
             });
         let result = builder.build_as_child(parent);
         self.context = Some(context);
-        result.context("creating WebView2 content view")
+        let view = result.context("creating WebView2 content view")?;
+        if let Err(error) = install_devtools_context_menu(&view) {
+            tracing::warn!(%error, cell, "could not add the developer-tools menu item");
+        }
+        Ok(view)
     }
 
     /// Replace the current overlay with an interactive HTML surface covering
@@ -305,6 +322,63 @@ fn set_interactive(webview: &WebView, interactive: bool) {
             let _ = SetFocus(Some(hwnd));
         }
     }
+}
+
+fn install_devtools_context_menu(webview: &WebView) -> Result<()> {
+    let environment = webview
+        .environment()
+        .cast::<ICoreWebView2Environment9>()
+        .context("WebView2 runtime does not support custom context menu items")?;
+    let core = webview
+        .webview()
+        .cast::<ICoreWebView2_11>()
+        .context("WebView2 runtime does not support context menu events")?;
+    let devtools_core = webview
+        .webview()
+        .cast::<ICoreWebView2>()
+        .context("WebView2 runtime does not support developer tools")?;
+    let handler = ContextMenuRequestedEventHandler::create(Box::new(move |_, args| {
+        if let Some(args) = args {
+            if let Err(error) = append_devtools_context_item(&environment, &args, &devtools_core) {
+                tracing::warn!(%error, "could not append the developer-tools menu item");
+            }
+        }
+        Ok(())
+    }));
+    let mut token = 0;
+    unsafe {
+        core.add_ContextMenuRequested(&handler, &mut token)
+            .context("registering the WebView2 context menu handler")?;
+    }
+    Ok(())
+}
+
+fn append_devtools_context_item(
+    environment: &ICoreWebView2Environment9,
+    args: &webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2ContextMenuRequestedEventArgs,
+    devtools_core: &ICoreWebView2,
+) -> windows::core::Result<()> {
+    unsafe {
+        let menu_items = args.MenuItems()?;
+        let mut count = 0;
+        menu_items.Count(&mut count)?;
+
+        let label = HSTRING::from("Open developer tools");
+        let item = environment.CreateContextMenuItem(
+            PCWSTR(label.as_ptr()),
+            None,
+            COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_COMMAND,
+        )?;
+        let devtools_core = devtools_core.clone();
+        let handler = CustomItemSelectedEventHandler::create(Box::new(move |_, _| {
+            devtools_core.OpenDevToolsWindow()?;
+            Ok(())
+        }));
+        let mut token = 0;
+        item.add_CustomItemSelected(&handler, &mut token)?;
+        menu_items.InsertValueAtIndex(count, &item)?;
+    }
+    Ok(())
 }
 
 fn apply_bounds(webview: &WebView, bounds: Rect) -> Result<()> {

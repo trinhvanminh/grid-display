@@ -277,6 +277,9 @@ Context menu:
 - `Grid size (rows, columns)...`
 - `Exit`
 
+Windows URL cells also keep the native WebView2 context menu and append
+`Open developer tools`. Release builds include WebView2 DevTools support.
+
 Behaviour notes:
 
 - Web addresses without a scheme get `https://`; `http`, `https`, `file`,

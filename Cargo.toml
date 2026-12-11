@@ -16,7 +16,7 @@ thiserror = "2.0"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 tao = "0.38"
-wry = "0.58"
+wry = { version = "0.58", features = ["devtools"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 gtk = "0.19"

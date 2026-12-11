@@ -334,10 +334,11 @@ Run once with XWayland and once on native Wayland/Niri:
 
 ### Windows manual matrix (must be completed by you)
 
-The Windows backend was compile-verified on Linux but never executed:
+The Windows backend builds on Windows, but these behaviors still need manual verification:
 
 - [ ] Work-area sizing, taskbar avoidance, Per-Monitor V2 DPI changes.
-- [ ] WebView2 content creation, navigation, bounds, focus, input mode.
+- [ ] WebView2 content creation, navigation, bounds, focus, input mode, and
+      `Open developer tools` from the native context menu in a release build.
 - [ ] `SetParent` embedding, resize, restore, z-order.
 - [ ] Mouse picking, `WindowFromPoint`, UWP/`ApplicationFrameHost.exe` rejection.
 - [ ] Low-level keyboard hooks, `Alt+F4`, hook-failure fallback.
