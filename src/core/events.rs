@@ -20,6 +20,16 @@ pub enum Key {
     Escape,
     F2,
     Digit(u32),
+    ZoomIn,
+    ZoomOut,
+    ZoomReset,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ZoomAction {
+    In,
+    Out,
+    Reset,
 }
 
 /// User actions in the native context menu, in display order.
@@ -29,17 +39,25 @@ pub enum MenuCommand {
     SetProgram,
     PickWindow,
     SetName,
+    ReloadCell,
+    ZoomIn,
+    ZoomOut,
+    ResetZoom,
     ClearCell,
     GridSize,
     Exit,
 }
 
 impl MenuCommand {
-    pub const ORDER: [MenuCommand; 7] = [
+    pub const ORDER: [MenuCommand; 11] = [
         MenuCommand::SetWebAddress,
         MenuCommand::SetProgram,
         MenuCommand::PickWindow,
         MenuCommand::SetName,
+        MenuCommand::ReloadCell,
+        MenuCommand::ZoomIn,
+        MenuCommand::ZoomOut,
+        MenuCommand::ResetZoom,
         MenuCommand::ClearCell,
         MenuCommand::GridSize,
         MenuCommand::Exit,
@@ -51,6 +69,10 @@ impl MenuCommand {
             MenuCommand::SetProgram => "program",
             MenuCommand::PickWindow => "pick",
             MenuCommand::SetName => "name",
+            MenuCommand::ReloadCell => "reload",
+            MenuCommand::ZoomIn => "zoom-in",
+            MenuCommand::ZoomOut => "zoom-out",
+            MenuCommand::ResetZoom => "zoom-reset",
             MenuCommand::ClearCell => "clear",
             MenuCommand::GridSize => "grid",
             MenuCommand::Exit => "exit",
@@ -63,6 +85,10 @@ impl MenuCommand {
             "program" => Some(MenuCommand::SetProgram),
             "pick" => Some(MenuCommand::PickWindow),
             "name" => Some(MenuCommand::SetName),
+            "reload" => Some(MenuCommand::ReloadCell),
+            "zoom-in" => Some(MenuCommand::ZoomIn),
+            "zoom-out" => Some(MenuCommand::ZoomOut),
+            "zoom-reset" => Some(MenuCommand::ResetZoom),
             "clear" => Some(MenuCommand::ClearCell),
             "grid" => Some(MenuCommand::GridSize),
             "exit" => Some(MenuCommand::Exit),
@@ -76,6 +102,10 @@ impl MenuCommand {
             MenuCommand::SetProgram => "Set program...",
             MenuCommand::PickWindow => "Pick open window...",
             MenuCommand::SetName => "Set name...",
+            MenuCommand::ReloadCell => "Reload / restart cell",
+            MenuCommand::ZoomIn => "Zoom in",
+            MenuCommand::ZoomOut => "Zoom out",
+            MenuCommand::ResetZoom => "Reset website zoom",
             MenuCommand::ClearCell => "Clear cell",
             MenuCommand::GridSize => "Grid size (rows, columns)...",
             MenuCommand::Exit => "Exit",
@@ -83,7 +113,7 @@ impl MenuCommand {
     }
 
     pub fn separator_before(self) -> bool {
-        matches!(self, MenuCommand::GridSize)
+        matches!(self, MenuCommand::ReloadCell | MenuCommand::GridSize)
     }
 }
 
@@ -211,6 +241,11 @@ pub enum Effect {
     /// Tear down the content of one cell.
     ResetCell {
         cell: usize,
+    },
+    /// Change the zoom factor of a web cell.
+    ZoomWebView {
+        cell: usize,
+        action: ZoomAction,
     },
     Quit,
 }

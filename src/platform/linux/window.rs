@@ -158,6 +158,17 @@ pub fn queue_draw(window: &LinuxWindow) {
 /// Whether the capture layer should take pointer events (view mode) or let
 /// them reach the content web views (input mode / open overlay).
 pub fn set_capture_active(window: &LinuxWindow, active: bool) {
+    // `set_overlay_pass_through` alone is not enough for a `GtkDrawingArea`
+    // that owns its own GDK window: GTK still routes pointer events to the
+    // capture widget. Clearing its input shape makes the widget transparent
+    // to the pointer while keeping it visible for hover/toast painting.
+    if active {
+        window.capture.input_shape_combine_region(None);
+    } else {
+        let empty =
+            gtk::cairo::Region::create_rectangle(&gtk::cairo::RectangleInt::new(0, 0, 0, 0));
+        window.capture.input_shape_combine_region(Some(&empty));
+    }
     window
         .overlay
         .set_overlay_pass_through(&window.capture, !active);

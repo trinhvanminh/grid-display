@@ -17,11 +17,13 @@ use tao::event_loop::EventLoopProxy;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetAsyncKeyState, VIRTUAL_KEY, VK_1, VK_9, VK_CONTROL, VK_ESCAPE, VK_F2, VK_F4, VK_MENU,
+    GetAsyncKeyState, VIRTUAL_KEY, VK_0, VK_1, VK_9, VK_ADD, VK_CONTROL, VK_ESCAPE, VK_F2, VK_F4,
+    VK_MENU, VK_OEM_MINUS, VK_OEM_PLUS, VK_SUBTRACT,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CallNextHookEx, GetAncestor, GetForegroundWindow, SetWindowsHookExW, UnhookWindowsHookEx,
-    GA_ROOT, HC_ACTION, HHOOK, KBDLLHOOKSTRUCT, LLKHF_UP, WH_KEYBOARD_LL, WM_KEYUP, WM_SYSKEYUP,
+    CallNextHookEx, GetAncestor, GetForegroundWindow, GetWindowThreadProcessId, IsChild,
+    SetWindowsHookExW, UnhookWindowsHookEx, GA_ROOT, GA_ROOTOWNER, HC_ACTION, HHOOK,
+    KBDLLHOOKSTRUCT, LLKHF_UP, WH_KEYBOARD_LL, WM_KEYUP, WM_SYSKEYUP,
 };
 
 use crate::core::events::{AppEvent, Key};
@@ -30,10 +32,12 @@ struct HookState {
     hook: HHOOK,
     proxy: EventLoopProxy<AppEvent>,
     main: HWND,
+    process_id: u32,
     pressed: HashSet<u32>,
     input_mode: bool,
     picking: bool,
     overlay: bool,
+    zoomed_web: bool,
 }
 
 thread_local! {
@@ -53,10 +57,12 @@ pub fn install(main: HWND, proxy: EventLoopProxy<AppEvent>) -> Result<()> {
             hook,
             proxy,
             main,
+            process_id: std::process::id(),
             pressed: HashSet::new(),
             input_mode: false,
             picking: false,
             overlay: false,
+            zoomed_web: false,
         });
     });
     tracing::info!("global keyboard hook installed");
@@ -78,12 +84,13 @@ pub fn is_installed() -> bool {
 }
 
 /// Update the context used to decide which keys belong to the application.
-pub fn set_context(input_mode: bool, picking: bool, overlay: bool) {
+pub fn set_context(input_mode: bool, picking: bool, overlay: bool, zoomed_web: bool) {
     HOOK.with(|slot| {
         if let Some(state) = slot.borrow_mut().as_mut() {
             state.input_mode = input_mode;
             state.picking = picking;
             state.overlay = overlay;
+            state.zoomed_web = zoomed_web;
         }
     });
 }
@@ -117,7 +124,16 @@ unsafe extern "system" fn keyboard_hook(code: i32, wparam: WPARAM, lparam: LPARA
 
         let foreground = unsafe { GetForegroundWindow() };
         let root = unsafe { GetAncestor(foreground, GA_ROOT) };
-        let ours = foreground == state.main || root == state.main;
+        let root_owner = unsafe { GetAncestor(foreground, GA_ROOTOWNER) };
+        let mut foreground_process_id = 0;
+        unsafe {
+            GetWindowThreadProcessId(foreground, Some(&mut foreground_process_id));
+        }
+        let ours = foreground == state.main
+            || root == state.main
+            || root_owner == state.main
+            || unsafe { IsChild(state.main, foreground).as_bool() };
+        let ours = ours || foreground_process_id == state.process_id;
 
         if state.picking {
             if vk == VK_ESCAPE.0 as u32 {
@@ -174,7 +190,30 @@ unsafe extern "system" fn keyboard_hook(code: i32, wparam: WPARAM, lparam: LPARA
             return LRESULT(1);
         }
 
-        if ctrl && (VK_1.0 as u32..=VK_9.0 as u32).contains(&vk) {
+        if state.zoomed_web && ctrl && !alt {
+            let key = if vk == VK_OEM_PLUS.0 as u32 || vk == VK_ADD.0 as u32 {
+                Some(Key::ZoomIn)
+            } else if vk == VK_OEM_MINUS.0 as u32 || vk == VK_SUBTRACT.0 as u32 {
+                Some(Key::ZoomOut)
+            } else if vk == VK_0.0 as u32 {
+                Some(Key::ZoomReset)
+            } else {
+                None
+            };
+            if let Some(key) = key {
+                if down {
+                    let _ = state.proxy.send_event(AppEvent::Key {
+                        key,
+                        ctrl,
+                        alt,
+                        repeat,
+                    });
+                }
+                return LRESULT(1);
+            }
+        }
+
+        if !state.input_mode && ctrl && (VK_1.0 as u32..=VK_9.0 as u32).contains(&vk) {
             if down {
                 let digit = vk - VK_1.0 as u32 + 1;
                 let _ = state.proxy.send_event(AppEvent::Key {

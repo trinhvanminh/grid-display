@@ -12,6 +12,7 @@ use tao::event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy};
 use tao::keyboard::{KeyCode, ModifiersState};
 use tracing::{info, warn};
 
+use crate::core::cell::CellKind;
 use crate::core::config::{self, state_path, webview_data_dir};
 use crate::core::events::{AppEvent, Effect, Key, MenuRequest, MouseButton, PromptRequest, Scene};
 use crate::core::layout::Rect;
@@ -279,15 +280,16 @@ impl WindowsRuntime {
     }
 
     fn handle_keyboard(&mut self, app: &mut App, event: KeyEvent) {
-        if hotkeys::is_installed() {
-            return;
-        }
         if event.state != ElementState::Pressed {
             return;
         }
+        let ctrl = self.modifiers.control_key();
         let key = match event.physical_key {
             KeyCode::F2 => Key::F2,
             KeyCode::Escape => Key::Escape,
+            KeyCode::Equal | KeyCode::NumpadAdd if ctrl => Key::ZoomIn,
+            KeyCode::Minus | KeyCode::NumpadSubtract if ctrl => Key::ZoomOut,
+            KeyCode::Digit0 if ctrl => Key::ZoomReset,
             KeyCode::Digit1 => Key::Digit(1),
             KeyCode::Digit2 => Key::Digit(2),
             KeyCode::Digit3 => Key::Digit(3),
@@ -299,9 +301,14 @@ impl WindowsRuntime {
             KeyCode::Digit9 => Key::Digit(9),
             _ => return,
         };
+        if hotkeys::is_installed()
+            && (key != Key::F2 || self.scene.overlay_active || self.picking_cell.is_some())
+        {
+            return;
+        }
         let effects = app.handle(AppEvent::Key {
             key,
-            ctrl: self.modifiers.control_key(),
+            ctrl,
             alt: self.modifiers.alt_key(),
             repeat: event.repeat,
         });
@@ -374,6 +381,22 @@ impl WindowsRuntime {
                     self.views.remove_cell(cell);
                     self.status_sent.remove(&cell);
                 }
+                Effect::ZoomWebView { cell, action } => match self.views.zoom_cell(cell, action) {
+                    Ok(Some(_)) => {}
+                    Ok(None) => {
+                        let message =
+                            "Could not zoom this website because its web view is unavailable."
+                                .to_string();
+                        warn!(cell, "could not zoom web view: view is unavailable");
+                        let _ = self.proxy.send_event(AppEvent::Notify(message));
+                    }
+                    Err(error) => {
+                        warn!(%error, cell, "could not zoom web view");
+                        let _ = self.proxy.send_event(AppEvent::Notify(format!(
+                            "Failed to zoom website: {error}"
+                        )));
+                    }
+                },
                 Effect::Quit => {
                     self.shutdown(app);
                     std::process::exit(0);
@@ -399,6 +422,9 @@ impl WindowsRuntime {
             scene.input_mode,
             self.picking_cell.is_some(),
             scene.overlay_active,
+            scene
+                .zoomed()
+                .is_some_and(|cell| cell.kind == CellKind::Web),
         );
         pick::set_active(self.picking_cell.is_some());
 
@@ -433,6 +459,7 @@ impl WindowsRuntime {
         let wants = self.picking_cell.is_none()
             && !self.scene.overlay_active
             && (self.scene.toast.is_some()
+                || self.scene.input_mode
                 || (self.scene.zoom.is_none() && self.scene.hover.is_some()));
         if wants {
             if let Err(error) = self.decor.update(self.window.hwnd, &self.scene) {
@@ -467,7 +494,14 @@ impl WindowsRuntime {
             .show_overlay(&self.window.window, area, &document, &self.proxy)?;
         self.scene.overlay_active = true;
         self.decor.hide();
-        hotkeys::set_context(self.scene.input_mode, self.picking_cell.is_some(), true);
+        hotkeys::set_context(
+            self.scene.input_mode,
+            self.picking_cell.is_some(),
+            true,
+            self.scene
+                .zoomed()
+                .is_some_and(|cell| cell.kind == CellKind::Web),
+        );
         self.views.bring_overlay_to_front();
         self.views.focus_overlay();
         self.window.window.request_redraw();
@@ -481,7 +515,14 @@ impl WindowsRuntime {
             .show_overlay(&self.window.window, area, &document, &self.proxy)?;
         self.scene.overlay_active = true;
         self.decor.hide();
-        hotkeys::set_context(self.scene.input_mode, self.picking_cell.is_some(), true);
+        hotkeys::set_context(
+            self.scene.input_mode,
+            self.picking_cell.is_some(),
+            true,
+            self.scene
+                .zoomed()
+                .is_some_and(|cell| cell.kind == CellKind::Web),
+        );
         self.views.bring_overlay_to_front();
         self.views.focus_overlay();
         self.window.window.request_redraw();
@@ -492,7 +533,14 @@ impl WindowsRuntime {
         tracing::debug!("closing overlay");
         self.views.close_overlay();
         self.scene.overlay_active = false;
-        hotkeys::set_context(self.scene.input_mode, self.picking_cell.is_some(), false);
+        hotkeys::set_context(
+            self.scene.input_mode,
+            self.picking_cell.is_some(),
+            false,
+            self.scene
+                .zoomed()
+                .is_some_and(|cell| cell.kind == CellKind::Web),
+        );
         window::focus_main(self.window.hwnd);
         self.refresh_decor();
         self.window.window.request_redraw();

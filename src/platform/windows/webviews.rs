@@ -14,7 +14,8 @@ use webview2_com::{
     ContextMenuRequestedEventHandler, CustomItemSelectedEventHandler,
     Microsoft::Web::WebView2::Win32::{
         ICoreWebView2, ICoreWebView2Environment9, ICoreWebView2_11,
-        COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_COMMAND,
+        COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_COMMAND, COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_SEPARATOR,
+        COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_SUBMENU,
     },
 };
 use windows::core::{Interface, HSTRING, PCWSTR};
@@ -28,10 +29,11 @@ use wry::{
     WebViewExtWindows,
 };
 
-use crate::core::events::{AppEvent, OverlayMessage, Scene};
+use crate::core::events::{AppEvent, Key, OverlayMessage, Scene, ZoomAction};
 use crate::core::layout::Rect;
 use crate::ui::parse_overlay_message;
 use crate::webview::manager::{self, WebCellSpec};
+use crate::webview::{parse_content_shortcut, CONTENT_SHORTCUTS_SCRIPT};
 
 struct ContentView {
     webview: WebView,
@@ -39,6 +41,7 @@ struct ContentView {
     visible: bool,
     interactive: bool,
     bounds: Rect,
+    zoom_factor: f64,
 }
 
 pub struct WebViews {
@@ -124,6 +127,7 @@ impl WebViews {
                             visible,
                             interactive,
                             bounds: spec.bounds,
+                            zoom_factor: 1.0,
                         },
                     );
                 }
@@ -148,7 +152,8 @@ impl WebViews {
         proxy: &EventLoopProxy<AppEvent>,
     ) -> Result<WebView> {
         let cell = spec.cell;
-        let proxy = proxy.clone();
+        let navigation_proxy = proxy.clone();
+        let shortcut_proxy = proxy.clone();
         let mut context = self.context.take().expect("web context");
         tracing::debug!(
             cell,
@@ -163,22 +168,34 @@ impl WebViews {
             .with_bounds(wry_rect(spec.bounds))
             .with_url(&spec.url)
             .with_focused(false)
+            .with_initialization_script(CONTENT_SHORTCUTS_SCRIPT)
             .with_default_context_menus(true)
+            .with_browser_accelerator_keys(true)
             .with_devtools(true)
+            .with_ipc_handler(move |request: wry::http::Request<String>| {
+                if let Some((key, ctrl)) = parse_content_shortcut(request.body()) {
+                    let _ = shortcut_proxy.send_event(AppEvent::Key {
+                        key,
+                        ctrl,
+                        alt: false,
+                        repeat: false,
+                    });
+                }
+            })
             .with_navigation_handler(move |url| {
                 if !url.starts_with("about:")
                     && !url.starts_with("data:")
                     && !url.starts_with("blob:")
                 {
-                    let _ = proxy.send_event(AppEvent::WebNavigated { cell, url });
+                    let _ = navigation_proxy.send_event(AppEvent::WebNavigated { cell, url });
                 }
                 true
             });
         let result = builder.build_as_child(parent);
         self.context = Some(context);
         let view = result.context("creating WebView2 content view")?;
-        if let Err(error) = install_devtools_context_menu(&view) {
-            tracing::warn!(%error, cell, "could not add the developer-tools menu item");
+        if let Err(error) = install_grid_context_menu(&view, proxy) {
+            tracing::warn!(%error, cell, "could not extend WebView2 context menu");
         }
         Ok(view)
     }
@@ -302,6 +319,18 @@ impl WebViews {
         }
     }
 
+    pub fn zoom_cell(&mut self, cell: usize, action: ZoomAction) -> Result<Option<f64>> {
+        let Some(view) = self.content.get_mut(&cell) else {
+            return Ok(None);
+        };
+        let factor = manager::next_zoom_factor(view.zoom_factor, action);
+        view.webview
+            .zoom(factor)
+            .context("changing web view zoom")?;
+        view.zoom_factor = factor;
+        Ok(Some(factor))
+    }
+
     pub fn remove_cell(&mut self, cell: usize) {
         self.content.remove(&cell);
     }
@@ -324,7 +353,7 @@ fn set_interactive(webview: &WebView, interactive: bool) {
     }
 }
 
-fn install_devtools_context_menu(webview: &WebView) -> Result<()> {
+fn install_grid_context_menu(webview: &WebView, proxy: &EventLoopProxy<AppEvent>) -> Result<()> {
     let environment = webview
         .environment()
         .cast::<ICoreWebView2Environment9>()
@@ -337,10 +366,13 @@ fn install_devtools_context_menu(webview: &WebView) -> Result<()> {
         .webview()
         .cast::<ICoreWebView2>()
         .context("WebView2 runtime does not support developer tools")?;
+    let proxy = proxy.clone();
     let handler = ContextMenuRequestedEventHandler::create(Box::new(move |_, args| {
         if let Some(args) = args {
-            if let Err(error) = append_devtools_context_item(&environment, &args, &devtools_core) {
-                tracing::warn!(%error, "could not append the developer-tools menu item");
+            if let Err(error) =
+                append_grid_context_menu(&environment, &args, &proxy, &devtools_core)
+            {
+                tracing::warn!(%error, "could not add Grid Display context menu items");
             }
         }
         Ok(())
@@ -353,9 +385,10 @@ fn install_devtools_context_menu(webview: &WebView) -> Result<()> {
     Ok(())
 }
 
-fn append_devtools_context_item(
+fn append_grid_context_menu(
     environment: &ICoreWebView2Environment9,
     args: &webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2ContextMenuRequestedEventArgs,
+    proxy: &EventLoopProxy<AppEvent>,
     devtools_core: &ICoreWebView2,
 ) -> windows::core::Result<()> {
     unsafe {
@@ -363,7 +396,75 @@ fn append_devtools_context_item(
         let mut count = 0;
         menu_items.Count(&mut count)?;
 
-        let label = HSTRING::from("Open developer tools");
+        let separator_label = HSTRING::new();
+        let separator = environment.CreateContextMenuItem(
+            PCWSTR(separator_label.as_ptr()),
+            None,
+            COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_SEPARATOR,
+        )?;
+        menu_items.InsertValueAtIndex(count, &separator)?;
+
+        let submenu_label = HSTRING::from("Grid Display");
+        let submenu = environment.CreateContextMenuItem(
+            PCWSTR(submenu_label.as_ptr()),
+            None,
+            COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_SUBMENU,
+        )?;
+        let items = submenu.Children()?;
+        add_grid_context_item(
+            environment,
+            &items,
+            0,
+            "Toggle input mode (F2)",
+            Key::F2,
+            proxy,
+        )?;
+        add_devtools_context_item(environment, &items, 1, devtools_core)?;
+        menu_items.InsertValueAtIndex(count + 1, &submenu)?;
+    }
+    Ok(())
+}
+
+fn add_grid_context_item(
+    environment: &ICoreWebView2Environment9,
+    items: &webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2ContextMenuItemCollection,
+    index: u32,
+    label: &str,
+    key: Key,
+    proxy: &EventLoopProxy<AppEvent>,
+) -> windows::core::Result<()> {
+    let label = HSTRING::from(label);
+    unsafe {
+        let item = environment.CreateContextMenuItem(
+            PCWSTR(label.as_ptr()),
+            None,
+            COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_COMMAND,
+        )?;
+        let proxy = proxy.clone();
+        let handler = CustomItemSelectedEventHandler::create(Box::new(move |_, _| {
+            let _ = proxy.send_event(AppEvent::Key {
+                key,
+                ctrl: false,
+                alt: false,
+                repeat: false,
+            });
+            Ok(())
+        }));
+        let mut token = 0;
+        item.add_CustomItemSelected(&handler, &mut token)?;
+        items.InsertValueAtIndex(index, &item)?;
+    }
+    Ok(())
+}
+
+fn add_devtools_context_item(
+    environment: &ICoreWebView2Environment9,
+    items: &webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2ContextMenuItemCollection,
+    index: u32,
+    devtools_core: &ICoreWebView2,
+) -> windows::core::Result<()> {
+    let label = HSTRING::from("Open developer tools");
+    unsafe {
         let item = environment.CreateContextMenuItem(
             PCWSTR(label.as_ptr()),
             None,
@@ -376,7 +477,7 @@ fn append_devtools_context_item(
         }));
         let mut token = 0;
         item.add_CustomItemSelected(&handler, &mut token)?;
-        menu_items.InsertValueAtIndex(count, &item)?;
+        items.InsertValueAtIndex(index, &item)?;
     }
     Ok(())
 }

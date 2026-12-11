@@ -1,6 +1,6 @@
 [package]
 name = "grid-display"
-version = "0.1.0"
+version = "0.2.1"
 edition = "2021"
 rust-version = "1.92"
 description = "Tile web pages and desktop applications into a customizable grid"
@@ -22,6 +22,7 @@ wry = { version = "0.58", features = ["devtools"] }
 gtk = "0.19"
 gdkx11 = "0.19"
 pangocairo = "0.22"
+webkit2gtk = "3.1"
 x11-dl = "2.21"
 libc = "0.2"
 

@@ -5,8 +5,12 @@
 //! identically.
 
 use crate::core::cell::CellKind;
-use crate::core::events::Scene;
+use crate::core::events::{Scene, ZoomAction};
 use crate::core::layout::Rect;
+
+const ZOOM_LEVELS: [f64; 13] = [
+    0.5, 0.67, 0.75, 0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0,
+];
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct WebCellSpec {
@@ -36,6 +40,19 @@ pub fn web_cells(scene: &Scene) -> Vec<WebCellSpec> {
 /// recreating the webview because the shared state now records that URL.
 pub fn same_url(a: &str, b: &str) -> bool {
     a.trim().trim_end_matches('/') == b.trim().trim_end_matches('/')
+}
+
+pub fn next_zoom_factor(current: f64, action: ZoomAction) -> f64 {
+    let index = ZOOM_LEVELS
+        .iter()
+        .position(|factor| (*factor - current).abs() < 0.001)
+        .unwrap_or(5);
+    let next = match action {
+        ZoomAction::In => (index + 1).min(ZOOM_LEVELS.len() - 1),
+        ZoomAction::Out => index.saturating_sub(1),
+        ZoomAction::Reset => 5,
+    };
+    ZOOM_LEVELS[next]
 }
 
 #[cfg(test)]
@@ -89,5 +106,14 @@ mod tests {
     fn url_comparison_ignores_trailing_slash_and_space() {
         assert!(same_url("https://a.test/", " https://a.test "));
         assert!(!same_url("https://a.test/a", "https://a.test/b"));
+    }
+
+    #[test]
+    fn zoom_steps_are_bounded_and_reset_to_default() {
+        assert_eq!(next_zoom_factor(1.0, ZoomAction::In), 1.1);
+        assert_eq!(next_zoom_factor(1.0, ZoomAction::Out), 0.9);
+        assert_eq!(next_zoom_factor(3.0, ZoomAction::In), 3.0);
+        assert_eq!(next_zoom_factor(0.5, ZoomAction::Out), 0.5);
+        assert_eq!(next_zoom_factor(2.0, ZoomAction::Reset), 1.0);
     }
 }

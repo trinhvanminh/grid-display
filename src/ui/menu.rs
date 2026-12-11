@@ -57,8 +57,9 @@ pub fn build_html(request: &MenuRequest) -> String {
     let y = request.y.clamp(0.0, 100_000.0);
 
     let style = format!(
-        ".scrim{{position:fixed;inset:0;background:rgba(0,0,0,.28);}}\
-         .menu{{position:absolute;min-width:230px;max-width:360px;background:{bg};color:{text};\
+        ".scrim{{position:fixed;inset:0;background:transparent;}}\
+         .menu{{position:absolute;min-width:230px;max-width:360px;max-height:calc(100vh - 16px);\
+         overflow-y:auto;background:{bg};color:{text};\
          font-size:{size}px;padding:4px 0;border:1px solid #3a3a3a;border-radius:4px;\
          box-shadow:0 8px 28px rgba(0,0,0,.55);user-select:none;}}\
          .item{{padding:6px 22px 6px 24px;white-space:nowrap;cursor:default;outline:none;}}\
@@ -149,5 +150,6 @@ mod tests {
         assert!(html.contains("&lt;unsupported&gt;"));
         assert!(html.contains("data-command=\"pick\""));
         assert!(html.contains("disabled"));
+        assert!(html.contains(".scrim{position:fixed;inset:0;background:transparent;}"));
     }
 }

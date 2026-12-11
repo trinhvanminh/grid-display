@@ -1,15 +1,56 @@
 name: CI
 
+# Run once per pull request and once when main changes. Pushing to a feature
+# branch only triggers the PR run, so PR pushes no longer run CI twice.
 on:
   push:
+    branches: [main]
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
+  pull-requests: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 jobs:
+  # Docs-only changes skip the heavy Linux and Windows jobs. A skipped job is
+  # reported as "skipped", which still satisfies a required status check, so
+  # docs-only pull requests are not stuck waiting for checks that never run.
+  changes:
+    name: Detect changes
+    if: github.event_name != 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    outputs:
+      code: ${{ steps.filter.outputs.code }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - uses: dorny/paths-filter@v4
+        id: filter
+        with:
+          # A file counts as code when it matches a positive pattern and no
+          # negated one. The default 'some' quantifier would ignore the '!'
+          # patterns and treat Markdown as code.
+          predicate-quantifier: 'some-with-excludes'
+          filters: |
+            code:
+              - '**'
+              - '!**/*.md'
+              - '!docs/**'
+              - '!LICENSE'
+
   linux:
     name: Linux (format, lint, test, build)
+    needs: changes
+    # Run on manual dispatch, when code changed, and when change detection
+    # itself failed (fail closed instead of skipping the real checks).
+    if: always() && (github.event_name == 'workflow_dispatch' || needs.changes.outputs.code != 'false')
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
@@ -42,7 +83,9 @@ jobs:
         run: ./scripts/check-version.sh
 
   windows:
-    name: Windows (check, build)
+    name: Windows (check, test, build)
+    needs: changes
+    if: always() && (github.event_name == 'workflow_dispatch' || needs.changes.outputs.code != 'false')
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
@@ -56,5 +99,20 @@ jobs:
       - name: Check
         run: cargo check --target x86_64-pc-windows-msvc
 
+      - name: Tests
+        run: cargo test --target x86_64-pc-windows-msvc
+
       - name: Release build
         run: cargo build --target x86_64-pc-windows-msvc --release
+
+      - name: Assert GUI subsystem
+        shell: pwsh
+        run: |
+          $exe = "target/x86_64-pc-windows-msvc/release/grid-display.exe"
+          $bytes = [System.IO.File]::ReadAllBytes($exe)
+          $peOffset = [BitConverter]::ToInt32($bytes, 0x3C)
+          $subsystem = [BitConverter]::ToUInt16($bytes, $peOffset + 0x5C)
+          if ($subsystem -ne 2) {
+            throw "Expected GUI subsystem (2), got $subsystem (3 = console)"
+          }
+          Write-Host "GUI subsystem confirmed"
