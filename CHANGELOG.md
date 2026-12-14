@@ -7,6 +7,27 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [0.2.2] - 2026-12-14
+
+### Added
+
+- *(windows)* Expose WebView2 developer tools
+
+
+### Fixed
+
+- *(windows)* Avoid overlay black flash and add GUI smoke test
+
+
+### Other
+
+- Merge remote-tracking branch 'origin/main' into feat/webview2-devtools
+
+# Conflicts:
+#	docs/DEVELOPMENT.md
+#	src/platform/windows/webviews.rs
+
+
 ## [0.2.1] - 2026-12-10
 
 ### Fixed

@@ -1,6 +1,6 @@
 [package]
 name = "grid-display"
-version = "0.2.1"
+version = "0.2.2"
 edition = "2021"
 rust-version = "1.92"
 description = "Tile web pages and desktop applications into a customizable grid"
@@ -39,7 +39,9 @@ windows = { version = "0.62", features = [
     "Win32_UI_WindowsAndMessaging",
 ] }
 webview2-com = "0.39"
-rfd = { version = "0.18", default-features = false, features = ["common-controls-v6"] }
+rfd = { version = "0.18", default-features = false, features = [
+    "common-controls-v6",
+] }
 
 [build-dependencies]
 embed-manifest = "1.5"
