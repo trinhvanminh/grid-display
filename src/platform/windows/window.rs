@@ -5,7 +5,7 @@ use std::mem::size_of;
 use anyhow::{Context, Result};
 use tao::dpi::{PhysicalPosition, PhysicalSize};
 use tao::event_loop::EventLoop;
-use tao::platform::windows::WindowExtWindows;
+use tao::platform::windows::{WindowBuilderExtWindows, WindowExtWindows};
 use tao::window::{Window, WindowBuilder};
 use windows::Win32::Foundation::{HWND, POINT, RECT};
 use windows::Win32::Graphics::Gdi::{
@@ -51,6 +51,43 @@ pub fn create(event_loop: &EventLoop<AppEvent>) -> Result<MainWindow> {
 
     let hwnd = HWND(window.hwnd() as _);
     Ok(MainWindow { window, hwnd })
+}
+
+/// Hidden transparent top-level window used to host the HTML context menu and
+/// prompts.
+///
+/// The overlay gets its own window instead of being a child of the main one:
+/// an opaque child would hide the GDI-painted cells, and clipping a full-window
+/// child with `SetWindowRgn` made the menu flash while it resized. A transparent
+/// top-level window only draws the menu/dialog pixels, so everything underneath
+/// keeps rendering exactly as before.
+///
+/// It is owned by the main window, so it always floats above it, follows it when
+/// it is minimized and never shows up in the taskbar.
+pub fn create_overlay(event_loop: &EventLoop<AppEvent>, owner: HWND) -> Result<Window> {
+    WindowBuilder::new()
+        .with_title("")
+        .with_decorations(false)
+        .with_resizable(false)
+        .with_transparent(true)
+        .with_visible(false)
+        .with_owner_window(owner.0 as isize)
+        .with_skip_taskbar(true)
+        .with_undecorated_shadow(false)
+        .with_inner_size(PhysicalSize::new(1, 1))
+        .build(event_loop)
+        .context("creating the HTML overlay window")
+}
+
+/// Move and size the overlay window to exactly cover the main window's client
+/// area. Returns that area in logical pixels, which is the CSS viewport the
+/// overlay document sees.
+pub fn fit_overlay(overlay: &Window, main: &Window) -> (f64, f64) {
+    let (x, y, width, height) = client_area(HWND(main.hwnd() as _));
+    overlay.set_outer_position(PhysicalPosition::new(x, y));
+    overlay.set_inner_size(PhysicalSize::new(width as u32, height as u32));
+    let scale = main.scale_factor().max(0.1);
+    (width as f64 / scale, height as f64 / scale)
 }
 
 /// Reposition and resize the window to the primary monitor work area.

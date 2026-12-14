@@ -31,6 +31,7 @@ pub fn run() -> Result<()> {
     let event_loop = EventLoopBuilder::<AppEvent>::with_user_event().build();
     let proxy = event_loop.create_proxy();
     let window = window::create(&event_loop)?;
+    let overlay_window = window::create_overlay(&event_loop, window.hwnd)?;
 
     let mut capabilities = config_capabilities();
     if let Err(error) = hotkeys::install(window.hwnd, proxy.clone()) {
@@ -56,7 +57,7 @@ pub fn run() -> Result<()> {
         persistence,
         capabilities.clone(),
     );
-    let mut runtime = WindowsRuntime::new(window, proxy.clone(), capabilities)?;
+    let mut runtime = WindowsRuntime::new(window, overlay_window, proxy.clone(), capabilities)?;
 
     let effects = app.handle(AppEvent::Resized {
         width: size.width as f64 / scale,
@@ -151,10 +152,15 @@ pub fn run() -> Result<()> {
                     button,
                     ..
                 } => {
-                    if runtime.scene.overlay_active
-                        || runtime.picking_cell.is_some()
-                        || runtime.scene.input_mode
-                    {
+                    if runtime.scene.overlay_active {
+                        // The overlay lives in its own window above the grid,
+                        // so a press delivered to the main window came from
+                        // outside it and should dismiss the overlay.
+                        let effects = app.handle(AppEvent::OverlayCancelled);
+                        runtime.apply(&mut app, effects);
+                        return;
+                    }
+                    if runtime.picking_cell.is_some() || runtime.scene.input_mode {
                         return;
                     }
                     let Some(button) = map_button(button) else {
@@ -221,10 +227,11 @@ pub struct WindowsRuntime {
 impl WindowsRuntime {
     fn new(
         window: window::MainWindow,
+        overlay_window: tao::window::Window,
         proxy: EventLoopProxy<AppEvent>,
         capabilities: config::PlatformCapabilities,
     ) -> Result<Self> {
-        let views = webviews::WebViews::new(&webview_data_dir())?;
+        let views = webviews::WebViews::new(&webview_data_dir(), overlay_window)?;
         let decor = overlay::DecorOverlay::new(window.hwnd)?;
         let scale = window.window.scale_factor();
         let size = window.window.inner_size();
@@ -301,9 +308,7 @@ impl WindowsRuntime {
             KeyCode::Digit9 => Key::Digit(9),
             _ => return,
         };
-        if hotkeys::is_installed()
-            && (key != Key::F2 || self.scene.overlay_active || self.picking_cell.is_some())
-        {
+        if hotkeys::is_installed() {
             return;
         }
         let effects = app.handle(AppEvent::Key {
@@ -443,7 +448,6 @@ impl WindowsRuntime {
         self.emit_statuses(statuses);
 
         if scene.overlay_active {
-            self.views.bring_overlay_to_front();
             self.views.focus_overlay();
         }
 
@@ -489,9 +493,8 @@ impl WindowsRuntime {
 
     fn show_menu(&mut self, request: &MenuRequest) -> Result<()> {
         let document = menu::build_html(request);
-        let area = self.scene.area;
         self.views
-            .show_overlay(&self.window.window, area, &document, &self.proxy)?;
+            .show_overlay(&self.window.window, &document, &self.proxy)?;
         self.scene.overlay_active = true;
         self.decor.hide();
         hotkeys::set_context(
@@ -502,17 +505,14 @@ impl WindowsRuntime {
                 .zoomed()
                 .is_some_and(|cell| cell.kind == CellKind::Web),
         );
-        self.views.bring_overlay_to_front();
-        self.views.focus_overlay();
         self.window.window.request_redraw();
         Ok(())
     }
 
     fn show_prompt(&mut self, request: &PromptRequest) -> Result<()> {
         let document = prompt::build_html(request);
-        let area = self.scene.area;
         self.views
-            .show_overlay(&self.window.window, area, &document, &self.proxy)?;
+            .show_overlay(&self.window.window, &document, &self.proxy)?;
         self.scene.overlay_active = true;
         self.decor.hide();
         hotkeys::set_context(
@@ -523,8 +523,6 @@ impl WindowsRuntime {
                 .zoomed()
                 .is_some_and(|cell| cell.kind == CellKind::Web),
         );
-        self.views.bring_overlay_to_front();
-        self.views.focus_overlay();
         self.window.window.request_redraw();
         Ok(())
     }

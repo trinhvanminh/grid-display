@@ -325,8 +325,9 @@ breaking state change, add a schema version field and a migration path.
 9. Run `./scripts/dev-check.sh` and, when touching Windows code,
    `WITH_WINDOWS=1 ./scripts/dev-check.sh`.
 10. Manually exercise the feature on real Linux and Windows machines. Unit and
-    controller tests do not cover embedding or live WebView behaviour; run
-    `./scripts/smoke-gui.sh` on Linux when the change touches those paths.
+    controller tests do not cover embedding or live WebView behaviour; run the
+    GUI smoke test for the platform you changed (`./scripts/smoke-gui.sh` on
+    Linux, `pwsh ./scripts/smoke-gui.ps1` on Windows).
 
 ---
 
@@ -347,35 +348,43 @@ commands, layout switching, persistence, toasts and startup effects (15 tests).
 Because they only exercise `src/core` and `src/ui`, they run on any host without
 a display.
 
-### Linux GUI smoke test
+### GUI smoke tests
+
+Linux:
 
 ```bash
 ./scripts/smoke-gui.sh
 GRID_DISPLAY_BIN=target/release/grid-display ./scripts/smoke-gui.sh
-```
-
-This launches the real application on the current `DISPLAY`, serves a local
-test page, and uses `xdotool` to verify the paths that need a live WebKitGTK
-view: the context menu and address prompt, zoom, F2 input mode, mouse, scroll
-and keyboard input reaching the page, page zoom shortcuts, and the WebKit
-context menu. It requires `xdotool`, `python3` and X11/XWayland, uses isolated
-XDG directories, and kills the app and server on exit. It refuses to run if
-another `grid-display` instance is running.
-
-To avoid taking over the desktop, run it inside Xvfb:
-
-```bash
-sudo pacman -S xorg-server-xvfb   # provides xvfb-run
 ./scripts/smoke-gui.sh --headless
-GRID_DISPLAY_BIN=target/release/grid-display ./scripts/smoke-gui.sh --headless
 ```
 
-`--headless` starts a private 1440×900 X server, forces software rendering, and
-leaves the current session untouched.
+Windows (PowerShell 7, interactive desktop with WebView2):
 
-The GUI smoke test is intentionally not part of `cargo test`: CI and headless
-machines usually have no display or compositor. `cargo test` and
-`cargo test --release` exercise the shared controller headlessly.
+```powershell
+pwsh ./scripts/smoke-gui.ps1
+$env:GRID_DISPLAY_BIN = "target/release/grid-display.exe"; pwsh ./scripts/smoke-gui.ps1
+pwsh ./scripts/smoke-gui.ps1 -KeepArtifacts
+```
+
+The scripts start a local web page, drive the real application, and verify
+end-to-end flows that cannot be covered by the shared core tests:
+
+- adding a website through the context menu and prompt
+- opening/closing the overlay without flashing or blacking out the grid
+- zooming a cell in and out
+- F2 input mode
+- mouse, wheel and keyboard input reaching the web view in input mode
+- page zoom shortcuts
+
+The Linux script uses `xdotool` and can run headlessly with `--headless`
+(`xvfb-run`). The Windows script uses Win32 input/screenshot APIs and needs an
+unlocked interactive desktop session.
+
+The GUI smoke tests are intentionally not part of `cargo test`: they require a
+real desktop session (and on Windows, WebView2). Both accept a prebuilt binary
+(`GRID_DISPLAY_BIN` / `--bin` on Linux, `-Binary` / `GRID_DISPLAY_BIN` on
+Windows) and can keep artifacts for debugging (`--keep-artifacts` /
+`-KeepArtifacts`).
 
 ### Linux manual matrix
 
@@ -467,6 +476,16 @@ default state is used.
 - Layered windows require premultiplied BGRA pixels and `UpdateLayeredWindow`.
 - New child WebView2 windows are placed above older siblings. Raise the overlay
   with `SetWindowPos(HWND_TOP)` when showing menus/prompts.
+- The context menu and prompts are hosted in a separate transparent top-level
+  window owned by the main window. A child WebView2 cannot blend with the
+  GDI-painted grid, so it would hide native chrome; a DWM-transparent top-level
+  window only draws the menu/dialog pixels and leaves the grid untouched. As an
+  owned window it floats above the main window without becoming globally
+  topmost, is excluded from the taskbar and hides when the main window does.
+- `Window::request_redraw` only sets `RDW_INTERNALPAINT`, so the resulting
+  `WM_PAINT` can have no update region. `chrome::paint_base` must then repaint
+  the whole scene through `GetDC`; `BeginPaint` would clip every drawing
+  operation away and leave GDI-painted cells black.
 - Low-level hooks run on the thread that installed them. Hotkey state is
   thread-local for that reason.
 - Store and restore the original parent/style/placement of adopted windows.
@@ -484,8 +503,8 @@ These are deliberate or accepted for `0.1.0`:
 
 - Windows runtime behaviour is unverified in the original environment.
 - Browser automation is opt-in: `tests/feature_smoke.rs` covers controller
-  behaviour headlessly, and `scripts/smoke-gui.sh` needs a live X11/XWayland
-  display. Windows has no GUI smoke test yet.
+  behaviour headlessly. The GUI smoke tests (`scripts/smoke-gui.sh`,
+  `scripts/smoke-gui.ps1`) require a real desktop session and are not run in CI.
 - Reload/back are not exposed in the UI; navigation is tracked and a changed
   cell target reloads the webview.
 - Single primary-monitor wall; no multi-monitor tiling.

@@ -15,12 +15,12 @@ use windows::core::PCWSTR;
 use windows::Win32::Foundation::{COLORREF, HWND, POINT, RECT, SIZE};
 use windows::Win32::Graphics::Gdi::{
     BeginPaint, CreateCompatibleDC, CreateDIBSection, CreateFontW, CreateSolidBrush, DeleteDC,
-    DeleteObject, DrawTextW, EndPaint, FillRect, GetDC, ReleaseDC, SelectObject, SetBkMode,
-    SetTextColor, AC_SRC_ALPHA, AC_SRC_OVER, ANTIALIASED_QUALITY, BACKGROUND_MODE, BITMAPINFO,
-    BITMAPINFOHEADER, BI_RGB, BLENDFUNCTION, DEFAULT_CHARSET, DIB_RGB_COLORS, DT_CALCRECT,
-    DT_CENTER, DT_END_ELLIPSIS, DT_LEFT, DT_NOPREFIX, DT_RIGHT, DT_SINGLELINE, DT_VCENTER,
-    FONT_CHARSET, FONT_CLIP_PRECISION, FONT_OUTPUT_PRECISION, FONT_QUALITY, FW_BOLD, FW_NORMAL,
-    HDC, HGDIOBJ, PAINTSTRUCT, TRANSPARENT,
+    DeleteObject, DrawTextW, EndPaint, FillRect, GetDC, GetUpdateRect, ReleaseDC, SelectObject,
+    SetBkMode, SetTextColor, ValidateRect, AC_SRC_ALPHA, AC_SRC_OVER, ANTIALIASED_QUALITY,
+    BACKGROUND_MODE, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, BLENDFUNCTION, DEFAULT_CHARSET,
+    DIB_RGB_COLORS, DT_CALCRECT, DT_CENTER, DT_END_ELLIPSIS, DT_LEFT, DT_NOPREFIX, DT_RIGHT,
+    DT_SINGLELINE, DT_VCENTER, FONT_CHARSET, FONT_CLIP_PRECISION, FONT_OUTPUT_PRECISION,
+    FONT_QUALITY, FW_BOLD, FW_NORMAL, HDC, HGDIOBJ, PAINTSTRUCT, TRANSPARENT,
 };
 use windows::Win32::UI::WindowsAndMessaging::{UpdateLayeredWindow, ULW_ALPHA};
 
@@ -33,6 +33,26 @@ use windows::Win32::Foundation::COLORREF as ColorRef;
 
 /// Paint the base chrome layer inside `WM_PAINT` handling.
 pub fn paint_base(hwnd: HWND, scene: &Scene, scale: f64) {
+    // `Window::request_redraw` posts `WM_PAINT` through `RDW_INTERNALPAINT`, so
+    // the message often has no update region at all. `BeginPaint` would then
+    // hand back a DC clipped to nothing and the natively painted chrome would
+    // stay black. Paint the whole scene with `GetDC` in that case.
+    let has_update_region = unsafe { GetUpdateRect(hwnd, None, false) }.as_bool();
+    if !has_update_region {
+        let hdc = unsafe { GetDC(Some(hwnd)) };
+        if hdc.is_invalid() {
+            return;
+        }
+        for op in renderer::render_layer(scene, Layer::Base) {
+            draw_op(hdc, op, scale);
+        }
+        unsafe {
+            let _ = ReleaseDC(Some(hwnd), hdc);
+            let _ = ValidateRect(Some(hwnd), None);
+        }
+        return;
+    }
+
     let mut paint = PAINTSTRUCT::default();
     let hdc = unsafe { BeginPaint(hwnd, &mut paint) };
     if hdc.is_invalid() {
