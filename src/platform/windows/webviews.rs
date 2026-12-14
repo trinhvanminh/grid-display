@@ -13,15 +13,13 @@ use tao::window::Window;
 use webview2_com::{
     ContextMenuRequestedEventHandler, CustomItemSelectedEventHandler,
     Microsoft::Web::WebView2::Win32::{
-        ICoreWebView2Environment9, ICoreWebView2_11, COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_COMMAND,
-        COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_SEPARATOR, COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_SUBMENU,
+        ICoreWebView2, ICoreWebView2Environment9, ICoreWebView2_11,
+        COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_COMMAND, COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_SEPARATOR,
+        COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_SUBMENU,
     },
 };
 use windows::core::{Interface, HSTRING, PCWSTR};
 use windows::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, SetFocus};
-use windows::Win32::UI::WindowsAndMessaging::{
-    SetWindowPos, HWND_TOP, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
-};
 use wry::dpi::{LogicalPosition, LogicalSize};
 use wry::{
     Rect as WryRect, WebContext, WebView, WebViewBuilder, WebViewBuilderExtWindows,
@@ -33,6 +31,8 @@ use crate::core::layout::Rect;
 use crate::ui::parse_overlay_message;
 use crate::webview::manager::{self, WebCellSpec};
 use crate::webview::{parse_content_shortcut, CONTENT_SHORTCUTS_SCRIPT};
+
+use super::window;
 
 struct ContentView {
     webview: WebView,
@@ -47,10 +47,12 @@ pub struct WebViews {
     context: Option<WebContext>,
     content: HashMap<usize, ContentView>,
     overlay: Option<WebView>,
+    /// Hidden transparent window that hosts `overlay`.
+    overlay_window: Window,
 }
 
 impl WebViews {
-    pub fn new(data_dir: &Path) -> Result<Self> {
+    pub fn new(data_dir: &Path, overlay_window: Window) -> Result<Self> {
         if let Some(parent) = data_dir.parent() {
             std::fs::create_dir_all(parent).ok();
         }
@@ -60,6 +62,7 @@ impl WebViews {
             context: Some(WebContext::new(Some(data_dir.to_path_buf()))),
             content: HashMap::new(),
             overlay: None,
+            overlay_window,
         })
     }
 
@@ -170,6 +173,7 @@ impl WebViews {
             .with_initialization_script(CONTENT_SHORTCUTS_SCRIPT)
             .with_default_context_menus(true)
             .with_browser_accelerator_keys(true)
+            .with_devtools(true)
             .with_ipc_handler(move |request: wry::http::Request<String>| {
                 if let Some((key, ctrl)) = parse_content_shortcut(request.body()) {
                     let _ = shortcut_proxy.send_event(AppEvent::Key {
@@ -179,6 +183,13 @@ impl WebViews {
                         repeat: false,
                     });
                 }
+            })
+            .with_on_page_load_handler(|event, url| {
+                let stage = match event {
+                    wry::PageLoadEvent::Started => "started",
+                    wry::PageLoadEvent::Finished => "finished",
+                };
+                tracing::debug!(stage, %url, "page load event");
             })
             .with_navigation_handler(move |url| {
                 if !url.starts_with("about:")
@@ -199,103 +210,44 @@ impl WebViews {
     }
 
     /// Replace the current overlay with an interactive HTML surface covering
-    /// the whole client area.
+    /// the whole client area. It lives in its own transparent top-level window,
+    /// so the grid underneath is never hidden or repainted.
     pub fn show_overlay(
         &mut self,
         parent: &Window,
-        bounds: Rect,
         document: &str,
         proxy: &EventLoopProxy<AppEvent>,
     ) -> Result<()> {
         self.close_overlay();
-        let webview = self.build_overlay(parent, bounds, document, proxy)?;
-        webview.set_visible(true)?;
-        let hwnd = webview.hwnd();
-        unsafe {
-            let _ = EnableWindow(hwnd, true);
-            let _ = SetWindowPos(
-                hwnd,
-                Some(HWND_TOP),
-                0,
-                0,
-                0,
-                0,
-                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
-            );
-        }
+        let (width, height) = window::fit_overlay(&self.overlay_window, parent);
+        let bounds = Rect::new(0.0, 0.0, width, height);
+        let webview = build_overlay(
+            &mut self.context,
+            &self.overlay_window,
+            bounds,
+            document,
+            proxy,
+        )?;
+        self.overlay_window.set_visible(true);
+        self.overlay_window.set_focus();
         webview.focus().ok();
         self.overlay = Some(webview);
         Ok(())
     }
 
-    fn build_overlay(
-        &mut self,
-        parent: &Window,
-        bounds: Rect,
-        document: &str,
-        proxy: &EventLoopProxy<AppEvent>,
-    ) -> Result<WebView> {
-        let mut context = self.context.take().expect("web context");
-        let proxy = proxy.clone();
-        let builder = WebViewBuilder::new_with_web_context(&mut context)
-            .with_bounds(wry_rect(bounds))
-            .with_html(document)
-            .with_transparent(true)
-            .with_focused(true)
-            .with_ipc_handler(move |request: wry::http::Request<String>| {
-                tracing::debug!(body = request.body(), "overlay ipc");
-                if let Some(message) = parse_overlay_message(request.body()) {
-                    let event = match message {
-                        OverlayMessage::Menu(command) => AppEvent::MenuCommand(command),
-                        OverlayMessage::PromptOk(values) => AppEvent::PromptResult {
-                            accepted: true,
-                            values,
-                        },
-                        OverlayMessage::PromptCancel => AppEvent::OverlayCancelled,
-                    };
-                    let _ = proxy.send_event(event);
-                }
-            });
-        let result = builder.build_as_child(parent);
-        self.context = Some(context);
-        result.context("creating HTML overlay")
-    }
-
     pub fn close_overlay(&mut self) {
+        // Hide the window before dropping the WebView so its last frame is
+        // never drawn over a half-torn-down child window.
+        self.overlay_window.set_visible(false);
         if let Some(view) = self.overlay.take() {
             let _ = view.set_visible(false);
-            let hwnd = view.hwnd();
-            unsafe {
-                let _ = EnableWindow(hwnd, false);
-            }
             drop(view);
         }
     }
 
-    /// Raise the overlay above recently created content child windows.
-    pub fn bring_overlay_to_front(&self) {
-        if let Some(view) = &self.overlay {
-            let hwnd = view.hwnd();
-            unsafe {
-                let _ = SetWindowPos(
-                    hwnd,
-                    Some(HWND_TOP),
-                    0,
-                    0,
-                    0,
-                    0,
-                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
-                );
-            }
-        }
-    }
-
     pub fn focus_overlay(&self) {
+        self.overlay_window.set_focus();
         if let Some(view) = &self.overlay {
-            let hwnd = view.hwnd();
-            unsafe {
-                let _ = EnableWindow(hwnd, true);
-            }
             if let Err(error) = view.focus() {
                 tracing::warn!(%error, "could not focus the HTML overlay");
             }
@@ -326,6 +278,7 @@ impl WebViews {
             .zoom(factor)
             .context("changing web view zoom")?;
         view.zoom_factor = factor;
+        tracing::debug!(cell, zoom = factor, "web view zoom changed");
         Ok(Some(factor))
     }
 
@@ -360,10 +313,16 @@ fn install_grid_context_menu(webview: &WebView, proxy: &EventLoopProxy<AppEvent>
         .webview()
         .cast::<ICoreWebView2_11>()
         .context("WebView2 runtime does not support context menu events")?;
+    let devtools_core = webview
+        .webview()
+        .cast::<ICoreWebView2>()
+        .context("WebView2 runtime does not support developer tools")?;
     let proxy = proxy.clone();
     let handler = ContextMenuRequestedEventHandler::create(Box::new(move |_, args| {
         if let Some(args) = args {
-            if let Err(error) = append_grid_context_menu(&environment, &args, &proxy) {
+            if let Err(error) =
+                append_grid_context_menu(&environment, &args, &proxy, &devtools_core)
+            {
                 tracing::warn!(%error, "could not add Grid Display context menu items");
             }
         }
@@ -381,6 +340,7 @@ fn append_grid_context_menu(
     environment: &ICoreWebView2Environment9,
     args: &webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2ContextMenuRequestedEventArgs,
     proxy: &EventLoopProxy<AppEvent>,
+    devtools_core: &ICoreWebView2,
 ) -> windows::core::Result<()> {
     unsafe {
         let menu_items = args.MenuItems()?;
@@ -410,6 +370,7 @@ fn append_grid_context_menu(
             Key::F2,
             proxy,
         )?;
+        add_devtools_context_item(environment, &items, 1, devtools_core)?;
         menu_items.InsertValueAtIndex(count + 1, &submenu)?;
     }
     Ok(())
@@ -445,6 +406,71 @@ fn add_grid_context_item(
         items.InsertValueAtIndex(index, &item)?;
     }
     Ok(())
+}
+
+fn add_devtools_context_item(
+    environment: &ICoreWebView2Environment9,
+    items: &webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2ContextMenuItemCollection,
+    index: u32,
+    devtools_core: &ICoreWebView2,
+) -> windows::core::Result<()> {
+    let label = HSTRING::from("Open developer tools");
+    unsafe {
+        let item = environment.CreateContextMenuItem(
+            PCWSTR(label.as_ptr()),
+            None,
+            COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_COMMAND,
+        )?;
+        let devtools_core = devtools_core.clone();
+        let handler = CustomItemSelectedEventHandler::create(Box::new(move |_, _| {
+            devtools_core.OpenDevToolsWindow()?;
+            Ok(())
+        }));
+        let mut token = 0;
+        item.add_CustomItemSelected(&handler, &mut token)?;
+        items.InsertValueAtIndex(index, &item)?;
+    }
+    Ok(())
+}
+
+fn build_overlay(
+    context: &mut Option<WebContext>,
+    parent: &Window,
+    bounds: Rect,
+    document: &str,
+    proxy: &EventLoopProxy<AppEvent>,
+) -> Result<WebView> {
+    let mut ctx = context.take().expect("web context");
+    let proxy = proxy.clone();
+    let builder = WebViewBuilder::new_with_web_context(&mut ctx)
+        .with_bounds(wry_rect(bounds))
+        .with_html(document)
+        .with_transparent(true)
+        .with_focused(true)
+        .with_on_page_load_handler(|event, url| {
+            let stage = match event {
+                wry::PageLoadEvent::Started => "started",
+                wry::PageLoadEvent::Finished => "finished",
+            };
+            tracing::debug!(stage, %url, "overlay page load event");
+        })
+        .with_ipc_handler(move |request: wry::http::Request<String>| {
+            tracing::debug!(body = request.body(), "overlay ipc");
+            if let Some(message) = parse_overlay_message(request.body()) {
+                let event = match message {
+                    OverlayMessage::Menu(command) => AppEvent::MenuCommand(command),
+                    OverlayMessage::PromptOk(values) => AppEvent::PromptResult {
+                        accepted: true,
+                        values,
+                    },
+                    OverlayMessage::PromptCancel => AppEvent::OverlayCancelled,
+                };
+                let _ = proxy.send_event(event);
+            }
+        });
+    let result = builder.build_as_child(parent);
+    *context = Some(ctx);
+    result.context("creating HTML overlay")
 }
 
 fn apply_bounds(webview: &WebView, bounds: Rect) -> Result<()> {

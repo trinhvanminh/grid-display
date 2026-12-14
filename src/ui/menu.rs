@@ -151,5 +151,6 @@ mod tests {
         assert!(html.contains("data-command=\"pick\""));
         assert!(html.contains("disabled"));
         assert!(html.contains(".scrim{position:fixed;inset:0;background:transparent;}"));
+        assert!(html.contains("left:10px;top:20px"));
     }
 }
