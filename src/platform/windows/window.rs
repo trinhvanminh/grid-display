@@ -35,7 +35,7 @@ pub fn create(event_loop: &EventLoop<AppEvent>) -> Result<MainWindow> {
 
     let window = WindowBuilder::new()
         .with_title(config::APP_NAME)
-        .with_decorations(false)
+        .with_decorations(true)
         .with_maximized(false)
         .with_resizable(true)
         .with_visible(true)

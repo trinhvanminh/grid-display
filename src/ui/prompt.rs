@@ -38,6 +38,23 @@ pub fn build_html(request: &PromptRequest) -> String {
                 ),
             )
         }
+        (PromptKind::PresetName, PromptInitial::Text(value)) => (
+            "Set preset name",
+            format!(
+                "<label for=\"v0\">Preset name (leave empty to use default)</label>\
+                 <input id=\"v0\" name=\"v0\" type=\"text\" autocomplete=\"off\" value=\"{}\">",
+                html::escape(value)
+            ),
+        ),
+        (PromptKind::SwapCell, PromptInitial::Text(value)) => (
+            "Swap with cell",
+            format!(
+                "<label for=\"v0\">Swap current cell with cell number</label>\
+                 <input id=\"v0\" name=\"v0\" type=\"number\" min=\"1\" step=\"1\" value=\"{}\" placeholder=\"2\">\
+                 <p class=\"hint\">Enter the target cell number (1-based, row by row).</p>",
+                html::escape(value)
+            ),
+        ),
         _ => ("Input", String::new()),
     };
 

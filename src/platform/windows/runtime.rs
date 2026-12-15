@@ -236,6 +236,10 @@ impl WindowsRuntime {
         let scale = window.window.scale_factor();
         let size = window.window.inner_size();
         let _ = capabilities;
+        // Default to fullscreen (user request); F11 toggles.
+        window
+            .window
+            .set_fullscreen(Some(tao::window::Fullscreen::Borderless(None)));
         Ok(Self {
             window,
             views,
@@ -257,6 +261,9 @@ impl WindowsRuntime {
                 hover: None,
                 input_mode: false,
                 overlay_active: false,
+                toolbar_visible: true,
+                fullscreen: true,
+                preset_name: "Preset 1".to_string(),
                 toast: None,
                 scale,
             },
@@ -274,6 +281,7 @@ impl WindowsRuntime {
     fn tick(&mut self, app: &mut App) {
         let statuses = self.programs.tick();
         self.emit_statuses(statuses);
+        self.views.tick_keep_alive();
 
         if let Some(started) = self.pick_started {
             if started.elapsed() >= config::WINDOW_PICK_TIMEOUT {
@@ -292,7 +300,9 @@ impl WindowsRuntime {
         }
         let ctrl = self.modifiers.control_key();
         let key = match event.physical_key {
+            KeyCode::F1 => Key::F1,
             KeyCode::F2 => Key::F2,
+            KeyCode::F11 => Key::F11,
             KeyCode::Escape => Key::Escape,
             KeyCode::Equal | KeyCode::NumpadAdd if ctrl => Key::ZoomIn,
             KeyCode::Minus | KeyCode::NumpadSubtract if ctrl => Key::ZoomOut,
@@ -402,6 +412,26 @@ impl WindowsRuntime {
                         )));
                     }
                 },
+                Effect::ToggleFullscreen => {
+                    let fs = self.window.window.fullscreen().is_none();
+                    if fs {
+                        self.window
+                            .window
+                            .set_fullscreen(Some(tao::window::Fullscreen::Borderless(None)));
+                    } else {
+                        self.window.window.set_fullscreen(None);
+                        // Restore a normal decorated window with standard buttons.
+                        self.window.window.set_maximized(false);
+                        window::apply_work_area(&self.window.window);
+                    }
+                }
+                Effect::MinimizeWindow => {
+                    self.window.window.set_minimized(true);
+                }
+                Effect::HideWindow => {
+                    // Safe/reversible hide behavior.
+                    self.window.window.set_minimized(true);
+                }
                 Effect::Quit => {
                     self.shutdown(app);
                     std::process::exit(0);

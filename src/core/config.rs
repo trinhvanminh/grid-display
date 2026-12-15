@@ -16,6 +16,7 @@ pub const GRID_GAP: f64 = 3.0;
 pub const INNER_PADDING: f64 = 2.0;
 pub const CAPTION_HEIGHT: f64 = 22.0;
 pub const CAPTION_TEXT_LEFT: f64 = 6.0;
+pub const TOOLBAR_HEIGHT: f64 = 40.0;
 
 pub const UI_FONT_SIZE: f64 = 12.0;
 pub const MENU_FONT_SIZE: f64 = 11.0;
@@ -77,6 +78,11 @@ pub const COLOR_MENU_DISABLED: Color = Color::rgb(0x78, 0x78, 0x78);
 pub const COLOR_TOAST_BG: Color = Color::rgba(0x20, 0x20, 0x20, 235);
 pub const COLOR_TOAST_TEXT: Color = Color::rgb(0xff, 0xff, 0xff);
 pub const COLOR_ERROR: Color = Color::rgb(0xe0, 0x6c, 0x75);
+pub const COLOR_TOOLBAR_BG: Color = Color::rgb(0x1c, 0x1c, 0x21);
+pub const COLOR_TOOLBAR_BTN_BG: Color = Color::rgb(0x30, 0x30, 0x38);
+pub const COLOR_TOOLBAR_CLOSE_BG: Color = Color::rgb(0x8b, 0x2e, 0x2e);
+pub const COLOR_TOOLBAR_TEXT: Color = Color::rgb(0xf0, 0xf0, 0xf2);
+pub const COLOR_TOOLBAR_MUTED: Color = Color::rgb(0x96, 0x96, 0xa0);
 
 /// Linux display session as reported by the environment.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

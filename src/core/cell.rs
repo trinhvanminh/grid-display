@@ -27,11 +27,40 @@ impl CellKind {
     }
 }
 
+fn default_true() -> bool {
+    true
+}
+
+fn default_zoom() -> f64 {
+    1.0
+}
+
+fn default_keep_alive_seconds() -> u32 {
+    60
+}
+
+fn is_true(v: &bool) -> bool {
+    *v
+}
+
+fn is_false(v: &bool) -> bool {
+    !*v
+}
+
+fn is_default_zoom(v: &f64) -> bool {
+    (*v - 1.0).abs() < f64::EPSILON
+}
+
+fn is_default_keep_alive(v: &u32) -> bool {
+    *v == 60
+}
+
 /// One cell of a layout.
 ///
 /// Unknown JSON fields are kept in `extra` so a state file written by a newer
 /// version survives a round-trip through this version.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Cell {
     #[serde(default)]
     pub kind: String,
@@ -39,8 +68,57 @@ pub struct Cell {
     pub target: String,
     #[serde(default)]
     pub title: String,
+
+    // Web/browser options (used when kind == "web").
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub profile: String,
+    #[serde(default = "default_true", skip_serializing_if = "is_true")]
+    pub fit_to_cell: bool,
+    #[serde(default = "default_zoom", skip_serializing_if = "is_default_zoom")]
+    pub zoom_factor: f64,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub prevent_logout: bool,
+    #[serde(
+        default = "default_keep_alive_seconds",
+        skip_serializing_if = "is_default_keep_alive"
+    )]
+    pub keep_alive_seconds: u32,
+
+    // Native program options (used when kind == "app").
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub args: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub workdir: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub window_title_match: String,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub attach_running: bool,
+    #[serde(default = "default_true", skip_serializing_if = "is_true")]
+    pub close_on_release: bool,
+
     #[serde(default, flatten)]
     pub extra: Map<String, Value>,
+}
+
+impl Default for Cell {
+    fn default() -> Self {
+        Self {
+            kind: String::new(),
+            target: String::new(),
+            title: String::new(),
+            profile: String::new(),
+            fit_to_cell: true,
+            zoom_factor: 1.0,
+            prevent_logout: false,
+            keep_alive_seconds: 60,
+            args: String::new(),
+            workdir: String::new(),
+            window_title_match: String::new(),
+            attach_running: false,
+            close_on_release: true,
+            extra: Map::new(),
+        }
+    }
 }
 
 impl Cell {
@@ -75,10 +153,7 @@ impl Cell {
 
     /// Clear content and the optional name.
     pub fn clear(&mut self) {
-        self.kind.clear();
-        self.target.clear();
-        self.title.clear();
-        self.extra.clear();
+        *self = Self::default();
     }
 
     /// Name used in the caption; `None` when the caption must be hidden.
@@ -224,5 +299,54 @@ mod tests {
         assert_eq!(app.display_label(), "example");
         let app2 = Cell::program("/usr/bin/firefox");
         assert_eq!(app2.display_label(), "firefox");
+    }
+
+    #[test]
+    fn new_fields_have_safe_defaults_and_roundtrip() {
+        let cell: Cell =
+            serde_json::from_str(r#"{"kind":"web","target":"https://a.test"}"#).unwrap();
+        assert!(cell.fit_to_cell);
+        assert_eq!(cell.zoom_factor, 1.0);
+        assert!(!cell.prevent_logout);
+        assert_eq!(cell.keep_alive_seconds, 60);
+        assert!(cell.close_on_release);
+        assert_eq!(cell.args, "");
+        assert_eq!(cell.profile, "");
+
+        let json = serde_json::to_string(&cell).unwrap();
+        // defaults should not bloat state
+        assert!(!json.contains("prevent_logout"));
+        assert!(!json.contains("keep_alive_seconds"));
+        assert!(!json.contains("close_on_release"));
+        assert!(!json.contains("fit_to_cell"));
+    }
+
+    #[test]
+    fn new_fields_preserved_when_set() {
+        let raw = r#"{"kind":"web","target":"https://a.test","prevent_logout":true,"keep_alive_seconds":30,"profile":"work"}"#;
+        let cell: Cell = serde_json::from_str(raw).unwrap();
+        assert!(cell.prevent_logout);
+        assert_eq!(cell.keep_alive_seconds, 30);
+        assert_eq!(cell.profile, "work");
+        let json = serde_json::to_string(&cell).unwrap();
+        assert!(json.contains("\"prevent_logout\":true"));
+        assert!(json.contains("\"keep_alive_seconds\":30"));
+        assert!(json.contains("\"profile\":\"work\""));
+    }
+
+    #[test]
+    fn clear_resets_new_fields() {
+        let mut cell = Cell::web("https://example.com");
+        cell.prevent_logout = true;
+        cell.keep_alive_seconds = 15;
+        cell.profile = "p".into();
+        cell.args = "--flag".into();
+        cell.clear();
+        assert!(!cell.prevent_logout);
+        assert_eq!(cell.keep_alive_seconds, 60);
+        assert_eq!(cell.profile, "");
+        assert_eq!(cell.args, "");
+        assert!(cell.close_on_release);
+        assert!(cell.fit_to_cell);
     }
 }

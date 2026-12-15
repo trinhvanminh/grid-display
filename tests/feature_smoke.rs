@@ -639,7 +639,8 @@ fn toast_expires_on_tick_and_focus_loss_clears_hover() {
     assert!(app.scene().toast.is_none());
 
     // Hover is cleared when focus is lost, but an open overlay is left alone.
-    app.handle(AppEvent::PointerMoved { x: 10.0, y: 10.0 });
+    // y=60 avoids the top toolbar area.
+    app.handle(AppEvent::PointerMoved { x: 10.0, y: 60.0 });
     assert_eq!(app.runtime.hover, Some(0));
     app.handle(AppEvent::FocusLost);
     assert_eq!(app.runtime.hover, None);

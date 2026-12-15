@@ -8,6 +8,8 @@ use crate::core::layout::clamp_grid;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct LayoutSet {
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub name: String,
     #[serde(default = "default_rows")]
     pub rows: u32,
     #[serde(default = "default_cols")]
@@ -27,6 +29,7 @@ fn default_cols() -> u32 {
 impl Default for LayoutSet {
     fn default() -> Self {
         Self {
+            name: String::new(),
             rows: DEFAULT_ROWS,
             cols: DEFAULT_COLS,
             cells: vec![Cell::default(); (DEFAULT_ROWS * DEFAULT_COLS) as usize],
@@ -38,6 +41,7 @@ impl LayoutSet {
     pub fn empty(rows: u32, cols: u32) -> Self {
         let (rows, cols) = clamp_grid(rows, cols);
         Self {
+            name: String::new(),
             rows,
             cols,
             cells: vec![Cell::default(); (rows * cols) as usize],
@@ -80,10 +84,16 @@ pub struct AppState {
     pub current: u32,
     #[serde(default)]
     pub sets: Vec<LayoutSet>,
+    #[serde(default = "default_toolbar_visible")]
+    pub toolbar_visible: bool,
 }
 
 fn default_current() -> u32 {
     1
+}
+
+fn default_toolbar_visible() -> bool {
+    true
 }
 
 impl Default for AppState {
@@ -91,6 +101,7 @@ impl Default for AppState {
         Self {
             current: 1,
             sets: vec![LayoutSet::default()],
+            toolbar_visible: true,
         }
     }
 }
@@ -165,6 +176,16 @@ impl AppState {
         self.layout(self.current).unwrap_or(&self.sets[0])
     }
 
+    pub fn current_name(&self) -> String {
+        let layout = self.current_layout();
+        let name = layout.name.trim();
+        if name.is_empty() {
+            format!("Layout {}", self.current)
+        } else {
+            name.to_string()
+        }
+    }
+
     pub fn current_layout_mut(&mut self) -> &mut LayoutSet {
         let index =
             (self.current.saturating_sub(1) as usize).min(self.sets.len().saturating_sub(1));
@@ -219,10 +240,12 @@ mod tests {
         let mut state = AppState {
             current: 12,
             sets: vec![LayoutSet {
+                name: String::new(),
                 rows: 0,
                 cols: 99,
                 cells: vec![Cell::default(); 2],
             }],
+            toolbar_visible: true,
         };
         let report = state.normalize();
         assert_eq!(state.current, 1);
