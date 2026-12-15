@@ -99,6 +99,7 @@ public static class SmokeWin {
     [DllImport("user32.dll")] public static extern IntPtr GetWindow(IntPtr hwnd, uint command);
     [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hwnd);
+    [DllImport("user32.dll")] public static extern bool BringWindowToTop(IntPtr hwnd);
     [DllImport("user32.dll")] public static extern bool AttachThreadInput(uint attach, uint attachTo, bool on);
     [DllImport("kernel32.dll")] public static extern uint GetCurrentThreadId();
     [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
@@ -474,19 +475,24 @@ function Activate-Main {
     $targetThread = [uint32]0
     [SmokeWin]::GetWindowThreadProcessId($mainHwnd, [ref]$targetThread) | Out-Null
     $currentThread = [SmokeWin]::GetCurrentThreadId()
-    [SmokeWin]::AttachThreadInput($currentThread, $targetThread, $true) | Out-Null
-    try {
-        [SmokeWin]::SetForegroundWindow($mainHwnd) | Out-Null
-    } finally {
-        [SmokeWin]::AttachThreadInput($currentThread, $targetThread, $false) | Out-Null
+    for ($attempt = 0; $attempt -lt 8; $attempt++) {
+        [SmokeWin]::AttachThreadInput($currentThread, $targetThread, $true) | Out-Null
+        try {
+            [SmokeWin]::BringWindowToTop($mainHwnd) | Out-Null
+            [SmokeWin]::SetForegroundWindow($mainHwnd) | Out-Null
+        } finally {
+            [SmokeWin]::AttachThreadInput($currentThread, $targetThread, $false) | Out-Null
+        }
+        Start-Sleep -Milliseconds 150
+        if ([SmokeWin]::GetForegroundWindow().ToInt64() -eq $mainHwnd.ToInt64()) {
+            return
+        }
+        # Windows only allows a background process to steal focus after an input event.
+        [SmokeWin]::keybd_event(0x12, 0, 0, [UIntPtr]::Zero)
+        [SmokeWin]::keybd_event(0x12, 0, 2, [UIntPtr]::Zero)
     }
-    Start-Sleep -Milliseconds 250
     $foreground = [SmokeWin]::GetForegroundWindow()
-    if ($foreground.ToInt64() -ne $mainHwnd.ToInt64()) {
-        $foregroundPid = [uint32]0
-        [SmokeWin]::GetWindowThreadProcessId($foreground, [ref]$foregroundPid) | Out-Null
-        Write-Host "    warning: foreground hwnd=$foreground (pid $foregroundPid), main hwnd=$mainHwnd"
-    }
+    throw "could not activate main window (foreground=$foreground, main=$mainHwnd)"
 }
 
 function Open-Menu {
