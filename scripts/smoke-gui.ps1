@@ -529,8 +529,7 @@ try {
 
     # The startup toast lasts 2.4 s; wait it out before sampling pixels.
     Start-Sleep -Seconds 3
-    [SmokeWin]::SetForegroundWindow($mainHwnd) | Out-Null
-    Start-Sleep -Milliseconds 300
+    Activate-Main
 
     $client = [SmokeWin]::ClientArea($mainHwnd)
     $script:originX = $client.X
@@ -541,10 +540,11 @@ try {
         [int]($originX + $clientWidth * 0.75),
         [int]($originY + $clientHeight * 0.75)
     )
+    # Keep points inside grid content (below top toolbar) and away from center "+" / hint text.
     $emptyPoints = @(
-        @([int]($originX + $clientWidth * 0.10), [int]($originY + $clientHeight * 0.10)),
-        @([int]($originX + $clientWidth * 0.60), [int]($originY + $clientHeight * 0.10)),
-        @([int]($originX + $clientWidth * 0.10), [int]($originY + $clientHeight * 0.60))
+        @([int]($originX + $clientWidth * 0.08), [int]($originY + $clientHeight * 0.12)),
+        @([int]($originX + $clientWidth * 0.60), [int]($originY + $clientHeight * 0.12)),
+        @([int]($originX + $clientWidth * 0.08), [int]($originY + $clientHeight * 0.68))
     )
 
     Write-Host "    client area: $client; overlay click point: $($cellPoint[0]),$($cellPoint[1])"
@@ -645,12 +645,13 @@ try {
     Wait-Until {
         $bitmap = Shot $originX $originY $clientWidth $clientHeight
         try {
-            $color = $bitmap.GetPixel(30, 30)
+            # Sample below the top toolbar (toolbar reserves top area).
+            $color = $bitmap.GetPixel(30, 70)
             return ($color.R -gt 200 -and $color.G -gt 200 -and $color.B -gt 200)
         } finally {
             $bitmap.Dispose()
         }
-    } "the zoomed page to cover the window" 20 | Out-Null
+    } "the zoomed page to cover the grid area" 20 | Out-Null
 
     Write-Host "==> F2 input mode forwards input to the page"
     Activate-Main
