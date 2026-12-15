@@ -390,6 +390,26 @@ impl WebViews {
         Ok(Some(factor))
     }
 
+    pub fn tick_keep_alive(&mut self) {
+        let now = Instant::now();
+        for (cell, view) in &mut self.content {
+            if !view.prevent_logout || !view.visible {
+                continue;
+            }
+            let secs = view.keep_alive_seconds.clamp(10, 3600) as u64;
+            let due = view
+                .last_keep_alive
+                .map(|last| now.duration_since(last) >= Duration::from_secs(secs))
+                .unwrap_or(true);
+            if !due {
+                continue;
+            }
+            view.last_keep_alive = Some(now);
+            let _ = cell;
+            let _ = view.webview.evaluate_script(r#"(function(){var t=document.body||document.documentElement;if(!t)return;t.dispatchEvent(new MouseEvent('mousemove',{bubbles:true,clientX:1,clientY:1}));try{fetch(location.href,{method:'HEAD',cache:'no-store',credentials:'include'});}catch(e){}})();"#);
+        }
+    }
+
     pub fn clear(&mut self) {
         self.close_overlay();
         self.content.clear();

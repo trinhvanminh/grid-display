@@ -225,6 +225,7 @@ impl LinuxRuntime {
                 hover: None,
                 input_mode: false,
                 overlay_active: false,
+                toolbar_visible: true,
                 toast: None,
                 scale,
             },
@@ -339,6 +340,15 @@ impl LinuxRuntime {
                         )));
                     }
                 },
+                Effect::ToggleFullscreen => {
+                    // Best-effort: keep cross-platform build/behavior parity.
+                    let is_full = self.window.gtk_window.is_maximized();
+                    if is_full {
+                        self.window.gtk_window.unmaximize();
+                    } else {
+                        self.window.gtk_window.maximize();
+                    }
+                }
                 Effect::Quit => {
                     self.shutdown();
                     app.persist_now();
@@ -839,6 +849,7 @@ impl LinuxRuntime {
     fn tick(&mut self) {
         let scene = self.view_state.borrow().scene.clone();
         self.reconcile_programs(&scene);
+        self.views.tick_keep_alive();
 
         let mut closed = Vec::new();
         for (cell, instance) in self.programs.iter_mut() {
@@ -908,10 +919,30 @@ impl LinuxRuntime {
                     return glib::Propagation::Proceed;
                 }
                 let ctrl = event.state().contains(gtk::gdk::ModifierType::CONTROL_MASK);
+                if keyval == gtk::gdk::keys::constants::F1 {
+                    drop(state);
+                    let _ = proxy_key.send_event(AppEvent::Key {
+                        key: Key::F1,
+                        ctrl,
+                        alt: false,
+                        repeat: false,
+                    });
+                    return glib::Propagation::Stop;
+                }
                 if keyval == gtk::gdk::keys::constants::F2 {
                     drop(state);
                     let _ = proxy_key.send_event(AppEvent::Key {
                         key: Key::F2,
+                        ctrl,
+                        alt: false,
+                        repeat: false,
+                    });
+                    return glib::Propagation::Stop;
+                }
+                if keyval == gtk::gdk::keys::constants::F11 {
+                    drop(state);
+                    let _ = proxy_key.send_event(AppEvent::Key {
+                        key: Key::F11,
                         ctrl,
                         alt: false,
                         repeat: false,
