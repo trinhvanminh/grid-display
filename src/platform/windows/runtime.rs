@@ -49,8 +49,6 @@ pub fn run() -> Result<()> {
         "display capabilities"
     );
 
-    let scale = window.window.scale_factor();
-    let size = window.window.inner_size();
     let mut app = App::new(
         loaded.state,
         loaded.warnings,
@@ -59,6 +57,11 @@ pub fn run() -> Result<()> {
     );
     let mut runtime = WindowsRuntime::new(window, overlay_window, proxy.clone(), capabilities)?;
 
+    // Measure after `WindowsRuntime::new` applied fullscreen. Reading the size
+    // before that point yields the pre-fullscreen work area (taskbar excluded)
+    // and paints a black strip along the bottom on the first frame.
+    let scale = runtime.window.window.scale_factor();
+    let size = runtime.window.window.inner_size();
     let effects = app.handle(AppEvent::Resized {
         width: size.width as f64 / scale,
         height: size.height as f64 / scale,
