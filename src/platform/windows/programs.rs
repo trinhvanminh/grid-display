@@ -826,8 +826,7 @@ fn split_args_windows(input: &str) -> Vec<String> {
     let mut args = Vec::new();
     let mut cur = String::new();
     let mut in_quotes = false;
-    let mut chars = input.chars().peekable();
-    while let Some(c) = chars.next() {
+    for c in input.chars() {
         match c {
             '"' => in_quotes = !in_quotes,
             c if c.is_whitespace() && !in_quotes => {

@@ -146,7 +146,7 @@ pub fn state_path() -> PathBuf {
             .map(PathBuf::from)
             .or_else(dirs::config_dir)
             .unwrap_or_else(|| PathBuf::from("."));
-        return base.join("GridDisplay").join("state.json");
+        base.join("GridDisplay").join("state.json")
     }
 
     #[cfg(not(target_os = "windows"))]
@@ -176,7 +176,7 @@ pub fn webview_data_dir() -> PathBuf {
             .map(PathBuf::from)
             .or_else(dirs::data_local_dir)
             .unwrap_or_else(|| PathBuf::from("."));
-        return base.join("GridDisplay").join("WebView2");
+        base.join("GridDisplay").join("WebView2")
     }
 
     #[cfg(not(target_os = "windows"))]

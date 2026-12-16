@@ -187,9 +187,7 @@ fn resolve_and_report(point: POINT) {
 fn notify_and_cancel(message: &str) {
     let proxy = HOOK.with(|slot| {
         let mut slot = slot.borrow_mut();
-        let Some(state) = slot.as_mut() else {
-            return None;
-        };
+        let state = slot.as_mut()?;
         state.active = false;
         Some(state.proxy.clone())
     });

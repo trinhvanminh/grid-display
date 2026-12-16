@@ -55,8 +55,6 @@ pub fn run() -> Result<()> {
         "display capabilities"
     );
 
-    let scale = window.window.scale_factor();
-    let size = window.window.inner_size();
     let mut app = App::new(
         loaded.state,
         loaded.warnings,
@@ -67,6 +65,10 @@ pub fn run() -> Result<()> {
     let mut runtime = LinuxRuntime::new(window, proxy.clone(), capabilities)?;
     runtime.install_input();
 
+    // Measure after `LinuxRuntime::new` applied fullscreen; pre-fullscreen
+    // dimensions would leave the first scene too small.
+    let scale = runtime.window.window.scale_factor();
+    let size = runtime.window.window.inner_size();
     let effects = app.handle(AppEvent::Resized {
         width: size.width as f64 / scale,
         height: size.height as f64 / scale,
@@ -208,6 +210,8 @@ impl LinuxRuntime {
         capabilities: config::PlatformCapabilities,
     ) -> Result<Self> {
         let views = WebViews::new(&webview_data_dir())?;
+        // Default to fullscreen (user request); F11 toggles.
+        window.gtk_window.fullscreen();
         let scale = window.window.scale_factor();
         let size = window.window.inner_size();
         let view_state = Rc::new(RefCell::new(ViewState {
@@ -226,6 +230,8 @@ impl LinuxRuntime {
                 input_mode: false,
                 overlay_active: false,
                 toolbar_visible: true,
+                fullscreen: true,
+                preset_name: "Preset 1".to_string(),
                 toast: None,
                 scale,
             },
@@ -341,13 +347,18 @@ impl LinuxRuntime {
                     }
                 },
                 Effect::ToggleFullscreen => {
-                    // Best-effort: keep cross-platform build/behavior parity.
-                    let is_full = self.window.gtk_window.is_maximized();
-                    if is_full {
-                        self.window.gtk_window.unmaximize();
+                    if self.window.gtk_window.is_fullscreen() {
+                        self.window.gtk_window.unfullscreen();
                     } else {
-                        self.window.gtk_window.maximize();
+                        self.window.gtk_window.fullscreen();
                     }
+                }
+                Effect::MinimizeWindow => {
+                    self.window.gtk_window.iconify();
+                }
+                Effect::HideWindow => {
+                    // Safe/reversible hide behavior, matching Windows.
+                    self.window.gtk_window.iconify();
                 }
                 Effect::Quit => {
                     self.shutdown();

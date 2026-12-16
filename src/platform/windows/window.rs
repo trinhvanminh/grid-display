@@ -95,8 +95,8 @@ pub fn apply_work_area(window: &Window) {
     let work = work_area_physical();
     let width = (work.right - work.left).max(320) as u32;
     let height = (work.bottom - work.top).max(240) as u32;
-    let _ = window.set_outer_position(PhysicalPosition::new(work.left, work.top));
-    let _ = window.set_inner_size(PhysicalSize::new(width, height));
+    window.set_outer_position(PhysicalPosition::new(work.left, work.top));
+    window.set_inner_size(PhysicalSize::new(width, height));
 }
 
 pub fn work_area_physical() -> RECT {

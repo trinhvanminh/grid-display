@@ -155,6 +155,7 @@ fn stroke_rect(hdc: HDC, rect: Rect, color: Color, width: f64, scale: f64) {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn draw_text(
     hdc: HDC,
     rect: Rect,
@@ -202,6 +203,7 @@ fn draw_toast(hdc: HDC, text: &str, area: Rect, bottom_offset: f64, scale: f64) 
     );
 }
 
+#[allow(clippy::too_many_arguments)]
 fn draw_text_in_rect(
     hdc: HDC,
     rc: &RECT,
@@ -353,6 +355,7 @@ impl Canvas {
 
     /// Draw text inside `rect` (logical coordinates) by rasterising a coverage
     /// mask with GDI and compositing it into the premultiplied canvas.
+    #[allow(clippy::too_many_arguments)]
     pub fn text_in(
         &mut self,
         rect: Rect,
