@@ -6,12 +6,12 @@ use tracing::{error, info, warn};
 
 use crate::core::cell::{normalize_url, Cell, CellKind};
 use crate::core::config::{
-    self, PlatformCapabilities, COLOR_EMPTY_TEXT, EMPTY_CELL_HINT, INPUT_MODE_HINT, VIEW_MODE_HINT,
-    ZOOM_HINT,
+    self, PlatformCapabilities, COLOR_EMPTY_TEXT, EMPTY_CELL_HINT, INPUT_MODE_HINT, TOOLBAR_HEIGHT,
+    VIEW_MODE_HINT, ZOOM_HINT,
 };
 use crate::core::events::{
     AppEvent, CellView, Effect, Key, MenuCommand, MenuItem, MenuRequest, MouseButton, OverlayKind,
-    PromptInitial, PromptKind, PromptRequest, RuntimeState, Scene, ZoomAction,
+    PromptInitial, PromptKind, PromptRequest, RuntimeState, Scene, ToolbarAction, ZoomAction,
 };
 use crate::core::layout::{clamp_grid, compute_grid, compute_zoom, hit_test, Rect};
 use crate::core::persistence::Persistence;
@@ -42,6 +42,8 @@ impl App {
             startup_warnings,
             overlay_cell: None,
         };
+        // Requested default: start fullscreen.
+        app.runtime.fullscreen = true;
         let report = app.state.normalize();
         for warning in &report.warnings {
             warn!("{warning}");
@@ -66,6 +68,18 @@ impl App {
 
     pub fn toast(&mut self, text: impl Into<String>) {
         self.runtime.toast = Some((text.into(), std::time::Instant::now()));
+    }
+
+    pub fn toggle_toolbar(&mut self) -> Vec<Effect> {
+        self.state.toolbar_visible = !self.state.toolbar_visible;
+        let msg = if self.state.toolbar_visible {
+            "Toolbar shown"
+        } else {
+            "Toolbar hidden"
+        };
+        self.save_and_warn();
+        self.toast(msg);
+        vec![Effect::Scene(self.scene())]
     }
 
     pub fn handle(&mut self, event: AppEvent) -> Vec<Effect> {
@@ -190,10 +204,35 @@ impl App {
     }
 
     fn on_pointer_pressed(&mut self, x: f64, y: f64, button: MouseButton) -> Vec<Effect> {
-        if self.runtime.overlay.is_some()
-            || self.runtime.picking.is_some()
-            || self.runtime.input_mode
-        {
+        if self.runtime.overlay.is_some() || self.runtime.picking.is_some() {
+            return Vec::new();
+        }
+        if button == MouseButton::Left {
+            if let Some(action) = self.toolbar_action_at(x, y) {
+                return match action {
+                    ToolbarAction::Minimize => vec![Effect::MinimizeWindow],
+                    ToolbarAction::Hide => {
+                        // "Hide" = minimize to taskbar (safe, reversible) for now.
+                        vec![Effect::HideWindow]
+                    }
+                    ToolbarAction::Close => {
+                        self.persist_now();
+                        vec![Effect::ResetContent, Effect::Quit]
+                    }
+                    ToolbarAction::PresetName => return self.open_preset_name_prompt(),
+                    ToolbarAction::GridSize => return self.open_grid_prompt(),
+                    ToolbarAction::ToggleFullscreen => {
+                        self.runtime.fullscreen = !self.runtime.fullscreen;
+                        return vec![Effect::ToggleFullscreen, Effect::Scene(self.scene())];
+                    }
+                    ToolbarAction::CellSettings => {
+                        let cell = self.selected_or_first_cell();
+                        return self.show_menu(cell, x.max(20.0), (TOOLBAR_HEIGHT + 8.0).max(y));
+                    }
+                };
+            }
+        }
+        if self.runtime.input_mode {
             return Vec::new();
         }
 
@@ -264,6 +303,11 @@ impl App {
         }
 
         match key {
+            Key::F1 => self.toggle_toolbar(),
+            Key::F11 => {
+                self.runtime.fullscreen = !self.runtime.fullscreen;
+                vec![Effect::ToggleFullscreen, Effect::Scene(self.scene())]
+            }
             Key::F2 => {
                 if self.runtime.zoom.is_none() {
                     return Vec::new();
@@ -331,7 +375,7 @@ impl App {
             *layout = LayoutSet::default();
         }
         self.save_and_warn();
-        self.toast(format!("Layout {}", self.state.current));
+        self.toast(format!("Preset {}", self.state.current_name()));
         vec![
             Effect::CancelWindowPick,
             Effect::CloseOverlay,
@@ -349,18 +393,36 @@ impl App {
             .unwrap_or(true);
         let items = MenuCommand::ORDER
             .iter()
-            .map(|command| MenuItem {
-                command: *command,
-                label: command.label().to_string(),
-                enabled: match command {
+            .map(|command| {
+                let enabled = match command {
                     MenuCommand::SetProgram => self.capabilities.can_embed_external_windows,
                     MenuCommand::PickWindow => self.capabilities.can_pick_external_windows,
                     MenuCommand::ReloadCell | MenuCommand::ClearCell => !empty,
+                    MenuCommand::ToggleKeepAlive => {
+                        self.state.cell(cell).map(Cell::kind) == Some(CellKind::Web)
+                    }
+                    MenuCommand::SwapWithCell => self.state.current_layout().cells.len() > 1,
                     MenuCommand::ZoomIn | MenuCommand::ZoomOut | MenuCommand::ResetZoom => {
                         self.state.cell(cell).map(Cell::kind) == Some(CellKind::Web)
                     }
                     _ => true,
-                },
+                };
+                let label = match command {
+                    MenuCommand::ToggleKeepAlive => {
+                        let on = self.state.cell(cell).is_some_and(|c| c.prevent_logout);
+                        if on {
+                            "Keep page active (on)".to_string()
+                        } else {
+                            "Keep page active (off)".to_string()
+                        }
+                    }
+                    _ => command.label().to_string(),
+                };
+                MenuItem {
+                    command: *command,
+                    label,
+                    enabled,
+                }
             })
             .collect();
         let note = if !self.capabilities.can_pick_external_windows {
@@ -451,6 +513,38 @@ impl App {
                     initial: PromptInitial::Text(initial),
                 })]
             }
+            MenuCommand::ToggleKeepAlive => {
+                let Some(cell_state) = self.state.cell_mut(cell) else {
+                    return Vec::new();
+                };
+                if cell_state.kind() != CellKind::Web {
+                    self.runtime.overlay = None;
+                    self.overlay_cell = None;
+                    return vec![
+                        Effect::CloseOverlay,
+                        Effect::Toast("Keep page active is only for web cells.".to_string()),
+                    ];
+                }
+                cell_state.prevent_logout = !cell_state.prevent_logout;
+                if cell_state.prevent_logout && cell_state.keep_alive_seconds == 0 {
+                    cell_state.keep_alive_seconds = 60;
+                }
+                let on = cell_state.prevent_logout;
+                self.runtime.overlay = None;
+                self.overlay_cell = None;
+                self.save_and_warn();
+                let msg = if on {
+                    "Keep page active: on"
+                } else {
+                    "Keep page active: off"
+                };
+                vec![
+                    Effect::CloseOverlay,
+                    Effect::Scene(self.scene()),
+                    Effect::FocusMain,
+                    Effect::Toast(msg.to_string()),
+                ]
+            }
             MenuCommand::ReloadCell => {
                 if self
                     .state
@@ -523,6 +617,32 @@ impl App {
                         rows: layout.rows,
                         cols: layout.cols,
                     },
+                })]
+            }
+            MenuCommand::SetPresetName => {
+                let initial = self.state.current_layout().name.clone();
+                self.runtime.overlay = Some(OverlayKind::Prompt(PromptKind::PresetName));
+                self.overlay_cell = Some(cell);
+                vec![Effect::ShowPrompt(PromptRequest {
+                    cell,
+                    kind: PromptKind::PresetName,
+                    initial: PromptInitial::Text(initial),
+                })]
+            }
+            MenuCommand::SwapWithCell => {
+                let suggested = if cell + 1 < self.state.current_layout().cells.len() {
+                    (cell + 2).to_string()
+                } else if cell > 0 {
+                    cell.to_string()
+                } else {
+                    "1".to_string()
+                };
+                self.runtime.overlay = Some(OverlayKind::Prompt(PromptKind::SwapCell));
+                self.overlay_cell = Some(cell);
+                vec![Effect::ShowPrompt(PromptRequest {
+                    cell,
+                    kind: PromptKind::SwapCell,
+                    initial: PromptInitial::Text(suggested),
                 })]
             }
             MenuCommand::Exit => {
@@ -602,6 +722,60 @@ impl App {
                     Effect::Scene(self.scene()),
                 ]
             }
+            PromptKind::PresetName => {
+                let value = values.first().cloned().unwrap_or_default();
+                let name = value.trim().to_string();
+                self.state.current_layout_mut().name = name.clone();
+                self.runtime.overlay = None;
+                self.overlay_cell = None;
+                self.save_and_warn();
+                let msg = if name.is_empty() {
+                    format!("Preset name cleared (Layout {})", self.state.current)
+                } else {
+                    format!("Preset name: {name}")
+                };
+                self.toast(msg);
+                vec![Effect::CloseOverlay, Effect::Scene(self.scene())]
+            }
+            PromptKind::SwapCell => {
+                let raw = values.first().cloned().unwrap_or_default();
+                let target = raw.trim().parse::<usize>().ok();
+                self.runtime.overlay = None;
+                self.overlay_cell = None;
+                let Some(target_one_based) = target else {
+                    self.toast("Invalid cell number.");
+                    return vec![Effect::CloseOverlay, Effect::Scene(self.scene())];
+                };
+                if target_one_based == 0 {
+                    self.toast("Invalid cell number.");
+                    return vec![Effect::CloseOverlay, Effect::Scene(self.scene())];
+                }
+                let other = target_one_based - 1;
+                let len = self.state.current_layout().cells.len();
+                if other >= len {
+                    self.toast(format!("Cell number must be between 1 and {len}."));
+                    return vec![Effect::CloseOverlay, Effect::Scene(self.scene())];
+                }
+                if other == cell {
+                    self.toast("Choose a different cell to swap.");
+                    return vec![Effect::CloseOverlay, Effect::Scene(self.scene())];
+                }
+
+                let layout = self.state.current_layout_mut();
+                layout.cells.swap(cell, other);
+                self.runtime.zoom = None;
+                self.runtime.input_mode = false;
+                self.runtime.hover = None;
+                self.runtime.status.clear();
+                self.save_and_warn();
+                self.toast(format!("Swapped cell {} and {}.", cell + 1, other + 1));
+                vec![
+                    Effect::CloseOverlay,
+                    Effect::ResetContent,
+                    Effect::FocusMain,
+                    Effect::Scene(self.scene()),
+                ]
+            }
         }
     }
 
@@ -639,10 +813,118 @@ impl App {
         vec![Effect::Scene(self.scene())]
     }
 
+    fn selected_or_first_cell(&self) -> usize {
+        self.runtime
+            .zoom
+            .or(self.runtime.hover)
+            .or(self.overlay_cell)
+            .unwrap_or(0)
+            .min(self.state.current_layout().cells.len().saturating_sub(1))
+    }
+
+    fn open_grid_prompt(&mut self) -> Vec<Effect> {
+        let cell = self.selected_or_first_cell();
+        let layout = self.state.current_layout();
+        self.runtime.overlay = Some(OverlayKind::Prompt(PromptKind::GridSize));
+        self.overlay_cell = Some(cell);
+        vec![Effect::ShowPrompt(PromptRequest {
+            cell,
+            kind: PromptKind::GridSize,
+            initial: PromptInitial::GridSize {
+                rows: layout.rows,
+                cols: layout.cols,
+            },
+        })]
+    }
+
+    fn open_preset_name_prompt(&mut self) -> Vec<Effect> {
+        let cell = self.selected_or_first_cell();
+        let initial = self.state.current_layout().name.clone();
+        self.runtime.overlay = Some(OverlayKind::Prompt(PromptKind::PresetName));
+        self.overlay_cell = Some(cell);
+        vec![Effect::ShowPrompt(PromptRequest {
+            cell,
+            kind: PromptKind::PresetName,
+            initial: PromptInitial::Text(initial),
+        })]
+    }
+
+    fn toolbar_action_at(&self, x: f64, y: f64) -> Option<ToolbarAction> {
+        if !self.show_toolbar() {
+            return None;
+        }
+        let bar = Rect::new(0.0, 0.0, self.runtime.width, TOOLBAR_HEIGHT);
+        if !bar.contains(x, y) {
+            return None;
+        }
+        let pad = 10.0;
+        let btn_h = 24.0;
+        let btn_y = (TOOLBAR_HEIGHT - btn_h) / 2.0;
+        let right = self.runtime.width;
+
+        // left action buttons (match renderer)
+        let mut x0 = 10.0 + 160.0; // after title block
+        let actions = [
+            (ToolbarAction::PresetName, 90.0),
+            (ToolbarAction::GridSize, 56.0),
+            (ToolbarAction::ToggleFullscreen, 84.0),
+            (ToolbarAction::CellSettings, 96.0),
+        ];
+        for (action, w) in actions {
+            let r = Rect::new(x0, btn_y, w, btn_h);
+            if r.contains(x, y) {
+                return Some(action);
+            }
+            x0 += w + 8.0;
+        }
+
+        // Window-control hit areas remain active in windowed mode.
+        if !self.runtime.fullscreen {
+            let btn_w = 30.0;
+            let close = Rect::new(right - pad - btn_w, btn_y, btn_w, btn_h);
+            let hide = Rect::new(close.x - 6.0 - btn_w, btn_y, btn_w, btn_h);
+            let min = Rect::new(hide.x - 6.0 - btn_w, btn_y, btn_w, btn_h);
+            if close.contains(x, y) {
+                return Some(ToolbarAction::Close);
+            }
+            if hide.contains(x, y) {
+                return Some(ToolbarAction::Hide);
+            }
+            if min.contains(x, y) {
+                return Some(ToolbarAction::Minimize);
+            }
+        }
+        None
+    }
+
+    fn show_toolbar(&self) -> bool {
+        // F1 toggles toolbar. Keep toolbar visible by default (including fullscreen)
+        // so users can see it; window-control buttons are hidden in fullscreen.
+        self.state.toolbar_visible
+    }
+
+    fn grid_area(&self) -> Rect {
+        let mut area = Rect::new(0.0, 0.0, self.runtime.width, self.runtime.height);
+        if self.show_toolbar() {
+            let top = TOOLBAR_HEIGHT.min(area.height);
+            area = Rect::new(
+                area.x,
+                area.y + top,
+                area.width,
+                (area.height - top).max(0.0),
+            );
+        }
+        area
+    }
+
     pub fn cell_at(&self, x: f64, y: f64) -> Option<usize> {
         let layout = self.state.current_layout();
-        let area = Rect::new(0.0, 0.0, self.runtime.width, self.runtime.height);
-        let captions: Vec<bool> = layout.cells.iter().map(|c| c.caption().is_some()).collect();
+        let area = self.grid_area();
+        let captions: Vec<bool> = layout
+            .cells
+            .iter()
+            .map(|c| self.state.toolbar_visible && c.caption().is_some())
+            .collect();
         let cells = compute_grid(area, layout.rows, layout.cols, &captions);
         hit_test(&cells, x, y)
     }
@@ -650,12 +932,17 @@ impl App {
     pub fn scene(&self) -> Scene {
         let layout = self.state.current_layout();
         let area = Rect::new(0.0, 0.0, self.runtime.width, self.runtime.height);
-        let captions: Vec<bool> = layout.cells.iter().map(|c| c.caption().is_some()).collect();
-        let mut geometry = compute_grid(area, layout.rows, layout.cols, &captions);
+        let grid_area = self.grid_area();
+        let captions: Vec<bool> = layout
+            .cells
+            .iter()
+            .map(|c| self.state.toolbar_visible && c.caption().is_some())
+            .collect();
+        let mut geometry = compute_grid(grid_area, layout.rows, layout.cols, &captions);
 
         if let Some(zoom) = self.runtime.zoom {
             if zoom < geometry.len() {
-                geometry[zoom] = compute_zoom(area, false);
+                geometry[zoom] = compute_zoom(grid_area, false);
             }
         }
 
@@ -672,13 +959,22 @@ impl App {
                     kind: cell.kind(),
                     target: cell.target.clone(),
                     title: cell.title.clone(),
-                    caption: if zoomed {
+                    caption: if zoomed || !self.state.toolbar_visible {
                         None
                     } else {
                         cell.caption().map(str::to_string)
                     },
                     status: self.runtime.status.get(&index).cloned(),
                     visible,
+                    profile: cell.profile.clone(),
+                    zoom_factor: cell.zoom_factor,
+                    prevent_logout: cell.prevent_logout,
+                    keep_alive_seconds: cell.keep_alive_seconds,
+                    args: cell.args.clone(),
+                    workdir: cell.workdir.clone(),
+                    window_title_match: cell.window_title_match.clone(),
+                    attach_running: cell.attach_running,
+                    close_on_release: cell.close_on_release,
                 }
             })
             .collect();
@@ -692,6 +988,9 @@ impl App {
             hover: self.runtime.hover,
             input_mode: self.runtime.input_mode,
             overlay_active: self.runtime.overlay.is_some(),
+            toolbar_visible: self.show_toolbar(),
+            fullscreen: self.runtime.fullscreen,
+            preset_name: self.state.current_name(),
             toast: self.runtime.toast_active().map(str::to_string),
             scale: self.runtime.scale,
         }
@@ -1042,12 +1341,13 @@ mod tests {
     #[test]
     fn hover_has_cell_and_clears_on_zoom() {
         let (mut app, _dir) = test_app();
-        app.handle(AppEvent::PointerMoved { x: 10.0, y: 10.0 });
+        // y=60 avoids the top toolbar area.
+        app.handle(AppEvent::PointerMoved { x: 10.0, y: 60.0 });
         assert_eq!(app.runtime.hover, Some(0));
         app.state.cell_mut(0).unwrap().kind = "web".into();
         app.handle(AppEvent::PointerPressed {
             x: 10.0,
-            y: 10.0,
+            y: 60.0,
             button: MouseButton::Left,
         });
         assert_eq!(app.runtime.hover, None);

@@ -6,6 +6,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use gtk::gdk;
@@ -30,7 +31,21 @@ struct ContentView {
     interactive: bool,
     bounds: Rect,
     zoom_factor: f64,
+    prevent_logout: bool,
+    keep_alive_seconds: u32,
+    last_keep_alive: Option<Instant>,
 }
+
+const KEEP_ALIVE_SCRIPT: &str = r#"(function () {
+  var t = document.body || document.documentElement;
+  if (!t) return;
+  t.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: 1, clientY: 1 }));
+  t.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Shift' }));
+  t.dispatchEvent(new KeyboardEvent('keyup', { bubbles: true, key: 'Shift' }));
+  try {
+    fetch(location.href, { method: 'HEAD', cache: 'no-store', credentials: 'include' });
+  } catch (e) { }
+})();"#;
 
 const ZOOM_STEP: f64 = 0.1;
 const ZOOM_MIN: f64 = 0.25;
@@ -183,6 +198,8 @@ impl WebViews {
                         set_interactive(&view.webview, spec.interactive);
                         view.interactive = spec.interactive;
                     }
+                    view.prevent_logout = spec.prevent_logout;
+                    view.keep_alive_seconds = spec.keep_alive_seconds;
                 }
                 None => {
                     let view = self.create_content(&spec, parent, proxy)?;
@@ -199,6 +216,9 @@ impl WebViews {
                             interactive: spec.interactive,
                             bounds: spec.bounds,
                             zoom_factor: 1.0,
+                            prevent_logout: spec.prevent_logout,
+                            keep_alive_seconds: spec.keep_alive_seconds,
+                            last_keep_alive: None,
                         },
                     );
                 }
@@ -388,6 +408,29 @@ impl WebViews {
             .context("changing web view zoom")?;
         view.zoom_factor = factor;
         Ok(Some(factor))
+    }
+
+    pub fn tick_keep_alive(&mut self) {
+        let now = Instant::now();
+        for (cell, view) in &mut self.content {
+            if !view.prevent_logout || !view.visible {
+                continue;
+            }
+            let secs = view.keep_alive_seconds.clamp(10, 3600) as u64;
+            let due = view
+                .last_keep_alive
+                .map(|last| now.duration_since(last) >= Duration::from_secs(secs))
+                .unwrap_or(true);
+            if !due {
+                continue;
+            }
+            view.last_keep_alive = Some(now);
+            if let Err(error) = view.webview.evaluate_script(KEEP_ALIVE_SCRIPT) {
+                tracing::debug!(%error, cell, "keep-alive script failed");
+            } else {
+                tracing::debug!(cell, "keep-alive tick");
+            }
+        }
     }
 
     pub fn clear(&mut self) {

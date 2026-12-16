@@ -6,9 +6,9 @@
 
 use crate::core::cell::CellKind;
 use crate::core::config::{
-    CAPTION_TEXT_LEFT, COLOR_BACKGROUND, COLOR_CAPTION, COLOR_CAPTION_TEXT, COLOR_CELL_IDLE,
+    self, CAPTION_TEXT_LEFT, COLOR_BACKGROUND, COLOR_CAPTION, COLOR_CAPTION_TEXT, COLOR_CELL_IDLE,
     COLOR_EMPTY_TEXT, COLOR_ERROR, COLOR_HOVER, INNER_PADDING, PLUS_FONT_SIZE, TOAST_BOTTOM_OFFSET,
-    UI_FONT_SIZE,
+    TOOLBAR_HEIGHT, UI_FONT_SIZE,
 };
 use crate::core::events::{CellView, Scene};
 use crate::core::layout::Rect;
@@ -77,6 +77,7 @@ pub fn render_layer(scene: &Scene, layer: Layer) -> Vec<DrawOp> {
     match layer {
         Layer::Base => {
             ops.push(DrawOp::Fill(scene.area, COLOR_BACKGROUND));
+            render_toolbar(&mut ops, scene);
             for cell in scene.cells.iter().filter(|cell| cell.visible) {
                 render_cell(&mut ops, cell);
             }
@@ -110,6 +111,119 @@ pub fn render_layer(scene: &Scene, layer: Layer) -> Vec<DrawOp> {
     }
 
     ops
+}
+
+fn render_toolbar(ops: &mut Vec<DrawOp>, scene: &Scene) {
+    if !scene.toolbar_visible || scene.area.height < TOOLBAR_HEIGHT {
+        return;
+    }
+    let bar = Rect::new(scene.area.x, scene.area.y, scene.area.width, TOOLBAR_HEIGHT);
+    ops.push(DrawOp::Fill(bar, config::COLOR_TOOLBAR_BG));
+
+    let pad = 10.0;
+    let btn_w = 30.0;
+    let btn_h = 24.0;
+    let btn_y = bar.y + (TOOLBAR_HEIGHT - btn_h) / 2.0;
+    let right = bar.x + bar.width;
+
+    let mut left_limit = right - pad;
+    // Window controls: hide in fullscreen (user request).
+    if !scene.fullscreen {
+        let close = Rect::new(right - pad - btn_w, btn_y, btn_w, btn_h);
+        let hide = Rect::new(close.x - 6.0 - btn_w, btn_y, btn_w, btn_h);
+        let min = Rect::new(hide.x - 6.0 - btn_w, btn_y, btn_w, btn_h);
+        left_limit = min.x - 8.0;
+        ops.push(DrawOp::Fill(close, config::COLOR_TOOLBAR_CLOSE_BG));
+        ops.push(DrawOp::Text {
+            rect: close,
+            text: "X".into(),
+            color: config::COLOR_TOOLBAR_TEXT,
+            size: 12.0,
+            align: TextAlign::Center,
+            bold: true,
+        });
+        ops.push(DrawOp::Fill(hide, config::COLOR_TOOLBAR_BTN_BG));
+        ops.push(DrawOp::Text {
+            rect: hide,
+            text: "H".into(),
+            color: config::COLOR_TOOLBAR_TEXT,
+            size: 12.0,
+            align: TextAlign::Center,
+            bold: true,
+        });
+        ops.push(DrawOp::Fill(min, config::COLOR_TOOLBAR_BTN_BG));
+        ops.push(DrawOp::Text {
+            rect: min,
+            text: "_".into(),
+            color: config::COLOR_TOOLBAR_TEXT,
+            size: 14.0,
+            align: TextAlign::Center,
+            bold: true,
+        });
+    }
+
+    // Left-side title + action buttons.
+    let title = format!(
+        "{}  {}  {}x{}",
+        config::APP_NAME,
+        scene.preset_name,
+        scene.rows,
+        scene.cols
+    );
+    ops.push(DrawOp::Text {
+        rect: Rect::new(bar.x + pad, bar.y, 150.0, TOOLBAR_HEIGHT),
+        text: title,
+        color: config::COLOR_TOOLBAR_TEXT,
+        size: 13.0,
+        align: TextAlign::Left,
+        bold: true,
+    });
+
+    let mut x0 = bar.x + pad + 160.0;
+    let labels = [
+        ("Preset...", 90.0),
+        ("Grid...", 56.0),
+        (
+            if scene.fullscreen {
+                "Windowed"
+            } else {
+                "Fullscreen"
+            },
+            84.0,
+        ),
+        ("Cell menu", 96.0),
+    ];
+    for (label, w) in labels {
+        let r = Rect::new(x0, btn_y, w, btn_h);
+        ops.push(DrawOp::Fill(r, config::COLOR_TOOLBAR_BTN_BG));
+        ops.push(DrawOp::Text {
+            rect: r,
+            text: label.into(),
+            color: config::COLOR_TOOLBAR_TEXT,
+            size: 11.0,
+            align: TextAlign::Center,
+            bold: false,
+        });
+        x0 += w + 8.0;
+    }
+
+    let hint = "F1 hide bar · F2 input · F11 fullscreen · Ctrl+1~9 presets";
+    let hint_x = x0 + 8.0;
+    if hint_x < left_limit - 40.0 {
+        ops.push(DrawOp::Text {
+            rect: Rect::new(
+                hint_x,
+                bar.y,
+                (left_limit - hint_x - 8.0).max(40.0),
+                TOOLBAR_HEIGHT,
+            ),
+            text: hint.into(),
+            color: config::COLOR_TOOLBAR_MUTED,
+            size: 11.0,
+            align: TextAlign::Left,
+            bold: false,
+        });
+    }
 }
 
 fn render_cell(ops: &mut Vec<DrawOp>, cell: &CellView) {
@@ -285,6 +399,15 @@ mod tests {
                 caption: cell.caption().map(str::to_string),
                 status: None,
                 visible: true,
+                profile: cell.profile.clone(),
+                zoom_factor: cell.zoom_factor,
+                prevent_logout: cell.prevent_logout,
+                keep_alive_seconds: cell.keep_alive_seconds,
+                args: cell.args.clone(),
+                workdir: cell.workdir.clone(),
+                window_title_match: cell.window_title_match.clone(),
+                attach_running: cell.attach_running,
+                close_on_release: cell.close_on_release,
             })
             .collect();
         Scene {
@@ -296,6 +419,9 @@ mod tests {
             hover: None,
             input_mode: false,
             overlay_active: false,
+            toolbar_visible: true,
+            fullscreen: false,
+            preset_name: "Preset 1".to_string(),
             toast: None,
             scale: 1.0,
         }

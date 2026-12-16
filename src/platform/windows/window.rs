@@ -35,7 +35,7 @@ pub fn create(event_loop: &EventLoop<AppEvent>) -> Result<MainWindow> {
 
     let window = WindowBuilder::new()
         .with_title(config::APP_NAME)
-        .with_decorations(false)
+        .with_decorations(true)
         .with_maximized(false)
         .with_resizable(true)
         .with_visible(true)
@@ -95,8 +95,8 @@ pub fn apply_work_area(window: &Window) {
     let work = work_area_physical();
     let width = (work.right - work.left).max(320) as u32;
     let height = (work.bottom - work.top).max(240) as u32;
-    let _ = window.set_outer_position(PhysicalPosition::new(work.left, work.top));
-    let _ = window.set_inner_size(PhysicalSize::new(width, height));
+    window.set_outer_position(PhysicalPosition::new(work.left, work.top));
+    window.set_inner_size(PhysicalSize::new(width, height));
 }
 
 pub fn work_area_physical() -> RECT {
@@ -151,6 +151,17 @@ pub fn cursor_logical(hwnd: HWND, scale: f64) -> (f64, f64) {
 }
 
 pub fn paint(hwnd: HWND, scene: &Scene, scale: f64) {
+    chrome::paint_base(hwnd, scene, scale);
+}
+
+/// Paint the current scene immediately, outside `WM_PAINT`.
+///
+/// Startup applies the first real scene before the event loop starts, so this
+/// prevents the initial empty scene from leaving a black frame behind.
+pub fn paint_now(hwnd: HWND, scene: &Scene, scale: f64) {
+    unsafe {
+        let _ = windows::Win32::Graphics::Gdi::ValidateRect(Some(hwnd), None);
+    }
     chrome::paint_base(hwnd, scene, scale);
 }
 

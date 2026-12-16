@@ -5,7 +5,8 @@
 //! Overlay views (context menu and prompts) are short-lived HTML surfaces.
 
 use std::collections::{HashMap, HashSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use tao::event_loop::EventLoopProxy;
@@ -34,6 +35,17 @@ use crate::webview::{parse_content_shortcut, CONTENT_SHORTCUTS_SCRIPT};
 
 use super::window;
 
+const KEEP_ALIVE_SCRIPT: &str = r#"(function () {
+  var t = document.body || document.documentElement;
+  if (!t) return;
+  t.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: 1, clientY: 1 }));
+  t.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Shift' }));
+  t.dispatchEvent(new KeyboardEvent('keyup', { bubbles: true, key: 'Shift' }));
+  try {
+    fetch(location.href, { method: 'HEAD', cache: 'no-store', credentials: 'include' });
+  } catch (e) { }
+})();"#;
+
 struct ContentView {
     webview: WebView,
     url: String,
@@ -41,10 +53,16 @@ struct ContentView {
     interactive: bool,
     bounds: Rect,
     zoom_factor: f64,
+    prevent_logout: bool,
+    keep_alive_seconds: u32,
+    last_keep_alive: Option<Instant>,
+    profile: String,
 }
 
 pub struct WebViews {
     context: Option<WebContext>,
+    contexts: HashMap<String, WebContext>,
+    data_dir: PathBuf,
     content: HashMap<usize, ContentView>,
     overlay: Option<WebView>,
     /// Hidden transparent window that hosts `overlay`.
@@ -60,6 +78,8 @@ impl WebViews {
             .with_context(|| format!("creating webview data directory {}", data_dir.display()))?;
         Ok(Self {
             context: Some(WebContext::new(Some(data_dir.to_path_buf()))),
+            contexts: HashMap::new(),
+            data_dir: data_dir.to_path_buf(),
             content: HashMap::new(),
             overlay: None,
             overlay_window,
@@ -89,6 +109,14 @@ impl WebViews {
         for spec in specs {
             let visible = spec.visible && !suppress_content;
             let interactive = spec.interactive && !suppress_content;
+            let profile = spec.profile.trim().to_string();
+            let recreate = self
+                .content
+                .get(&spec.cell)
+                .is_some_and(|view| view.profile != profile);
+            if recreate {
+                self.content.remove(&spec.cell);
+            }
             match self.content.get_mut(&spec.cell) {
                 Some(view) => {
                     if !manager::same_url(&view.url, &spec.url) {
@@ -114,9 +142,29 @@ impl WebViews {
                         set_interactive(&view.webview, interactive);
                         view.interactive = interactive;
                     }
+                    if (view.zoom_factor - spec.zoom_factor).abs() > 0.001
+                        && view.zoom_factor == 1.0
+                        && (spec.zoom_factor - 1.0).abs() > 0.001
+                    {
+                        // apply saved zoom once for existing views that still have default zoom
+                        if view.webview.zoom(spec.zoom_factor).is_ok() {
+                            view.zoom_factor = spec.zoom_factor;
+                        }
+                    }
+                    view.prevent_logout = spec.prevent_logout;
+                    view.keep_alive_seconds = spec.keep_alive_seconds;
+                    view.profile = profile;
                 }
                 None => {
+                    let old = self.content.remove(&spec.cell);
                     let view = self.create_content(&spec, parent, proxy)?;
+                    let mut zoom_factor = spec.zoom_factor;
+                    if (zoom_factor - 1.0).abs() > 0.001 {
+                        if let Err(error) = view.zoom(zoom_factor) {
+                            tracing::warn!(%error, cell = spec.cell, "could not apply saved zoom");
+                            zoom_factor = 1.0;
+                        }
+                    }
                     set_interactive(&view, interactive);
                     if !visible {
                         view.set_visible(false)?;
@@ -129,7 +177,11 @@ impl WebViews {
                             visible,
                             interactive,
                             bounds: spec.bounds,
-                            zoom_factor: 1.0,
+                            zoom_factor,
+                            prevent_logout: spec.prevent_logout,
+                            keep_alive_seconds: spec.keep_alive_seconds,
+                            last_keep_alive: old.and_then(|v| v.last_keep_alive),
+                            profile: spec.profile.clone(),
                         },
                     );
                 }
@@ -156,7 +208,7 @@ impl WebViews {
         let cell = spec.cell;
         let navigation_proxy = proxy.clone();
         let shortcut_proxy = proxy.clone();
-        let mut context = self.context.take().expect("web context");
+        let profile = spec.profile.trim().to_string();
         tracing::debug!(
             cell,
             x = spec.bounds.x,
@@ -164,45 +216,63 @@ impl WebViews {
             w = spec.bounds.width,
             h = spec.bounds.height,
             url = %spec.url,
+            profile = %profile,
             "creating content web view"
         );
-        let builder = WebViewBuilder::new_with_web_context(&mut context)
-            .with_bounds(wry_rect(spec.bounds))
-            .with_url(&spec.url)
-            .with_focused(false)
-            .with_initialization_script(CONTENT_SHORTCUTS_SCRIPT)
-            .with_default_context_menus(true)
-            .with_browser_accelerator_keys(true)
-            .with_devtools(true)
-            .with_ipc_handler(move |request: wry::http::Request<String>| {
-                if let Some((key, ctrl)) = parse_content_shortcut(request.body()) {
-                    let _ = shortcut_proxy.send_event(AppEvent::Key {
-                        key,
-                        ctrl,
-                        alt: false,
-                        repeat: false,
-                    });
-                }
-            })
-            .with_on_page_load_handler(|event, url| {
-                let stage = match event {
-                    wry::PageLoadEvent::Started => "started",
-                    wry::PageLoadEvent::Finished => "finished",
-                };
-                tracing::debug!(stage, %url, "page load event");
-            })
-            .with_navigation_handler(move |url| {
-                if !url.starts_with("about:")
-                    && !url.starts_with("data:")
-                    && !url.starts_with("blob:")
-                {
-                    let _ = navigation_proxy.send_event(AppEvent::WebNavigated { cell, url });
-                }
-                true
+        let build = |ctx: &mut WebContext| {
+            WebViewBuilder::new_with_web_context(ctx)
+                .with_bounds(wry_rect(spec.bounds))
+                .with_url(&spec.url)
+                .with_focused(false)
+                .with_initialization_script(CONTENT_SHORTCUTS_SCRIPT)
+                .with_default_context_menus(true)
+                .with_browser_accelerator_keys(true)
+                .with_devtools(true)
+                .with_ipc_handler(move |request: wry::http::Request<String>| {
+                    if let Some((key, ctrl)) = parse_content_shortcut(request.body()) {
+                        let _ = shortcut_proxy.send_event(AppEvent::Key {
+                            key,
+                            ctrl,
+                            alt: false,
+                            repeat: false,
+                        });
+                    }
+                })
+                .with_on_page_load_handler(|event, url| {
+                    let stage = match event {
+                        wry::PageLoadEvent::Started => "started",
+                        wry::PageLoadEvent::Finished => "finished",
+                    };
+                    tracing::debug!(stage, %url, "page load event");
+                })
+                .with_navigation_handler(move |url| {
+                    if !url.starts_with("about:")
+                        && !url.starts_with("data:")
+                        && !url.starts_with("blob:")
+                    {
+                        let _ = navigation_proxy.send_event(AppEvent::WebNavigated { cell, url });
+                    }
+                    true
+                })
+                .build_as_child(parent)
+                .context("creating WebView2 content view")
+        };
+
+        let view = if profile.is_empty() {
+            let mut context = self.context.take().expect("web context");
+            let result = build(&mut context);
+            self.context = Some(context);
+            result?
+        } else {
+            let ctx = self.contexts.entry(profile.clone()).or_insert_with(|| {
+                let mut dir = self.data_dir.clone();
+                dir.push("profiles");
+                dir.push(sanitize_profile_name(&profile));
+                let _ = std::fs::create_dir_all(&dir);
+                WebContext::new(Some(dir))
             });
-        let result = builder.build_as_child(parent);
-        self.context = Some(context);
-        let view = result.context("creating WebView2 content view")?;
+            build(ctx)?
+        };
         if let Err(error) = install_grid_context_menu(&view, proxy) {
             tracing::warn!(%error, cell, "could not extend WebView2 context menu");
         }
@@ -282,6 +352,29 @@ impl WebViews {
         Ok(Some(factor))
     }
 
+    pub fn tick_keep_alive(&mut self) {
+        let now = Instant::now();
+        for (cell, view) in &mut self.content {
+            if !view.prevent_logout || !view.visible {
+                continue;
+            }
+            let secs = view.keep_alive_seconds.clamp(10, 3600) as u64;
+            let due = view
+                .last_keep_alive
+                .map(|last| now.duration_since(last) >= Duration::from_secs(secs))
+                .unwrap_or(true);
+            if !due {
+                continue;
+            }
+            view.last_keep_alive = Some(now);
+            if let Err(error) = view.webview.evaluate_script(KEEP_ALIVE_SCRIPT) {
+                tracing::debug!(%error, cell, "keep-alive script failed");
+            } else {
+                tracing::debug!(cell, "keep-alive tick");
+            }
+        }
+    }
+
     pub fn remove_cell(&mut self, cell: usize) {
         self.content.remove(&cell);
     }
@@ -290,6 +383,24 @@ impl WebViews {
         self.close_overlay();
         self.content.clear();
     }
+}
+
+fn sanitize_profile_name(name: &str) -> String {
+    let mut out: String = name
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    if out.is_empty() {
+        out.push_str("default");
+    }
+    out.truncate(64);
+    out
 }
 
 fn set_interactive(webview: &WebView, interactive: bool) {

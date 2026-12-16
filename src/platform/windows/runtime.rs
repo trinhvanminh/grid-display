@@ -49,8 +49,6 @@ pub fn run() -> Result<()> {
         "display capabilities"
     );
 
-    let scale = window.window.scale_factor();
-    let size = window.window.inner_size();
     let mut app = App::new(
         loaded.state,
         loaded.warnings,
@@ -59,6 +57,11 @@ pub fn run() -> Result<()> {
     );
     let mut runtime = WindowsRuntime::new(window, overlay_window, proxy.clone(), capabilities)?;
 
+    // Measure after `WindowsRuntime::new` applied fullscreen. Reading the size
+    // before that point yields the pre-fullscreen work area (taskbar excluded)
+    // and paints a black strip along the bottom on the first frame.
+    let scale = runtime.window.window.scale_factor();
+    let size = runtime.window.window.inner_size();
     let effects = app.handle(AppEvent::Resized {
         width: size.width as f64 / scale,
         height: size.height as f64 / scale,
@@ -68,6 +71,9 @@ pub fn run() -> Result<()> {
 
     let effects = app.startup_effects();
     runtime.apply(&mut app, effects);
+    // Paint the fully initialised scene once now. Without this the first
+    // frame can still show the runtime's empty placeholder scene (black).
+    runtime.paint_now();
 
     let mut last_tick = Instant::now();
     event_loop.run(move |event, _, control_flow| {
@@ -236,6 +242,10 @@ impl WindowsRuntime {
         let scale = window.window.scale_factor();
         let size = window.window.inner_size();
         let _ = capabilities;
+        // Default to fullscreen (user request); F11 toggles.
+        window
+            .window
+            .set_fullscreen(Some(tao::window::Fullscreen::Borderless(None)));
         Ok(Self {
             window,
             views,
@@ -257,6 +267,9 @@ impl WindowsRuntime {
                 hover: None,
                 input_mode: false,
                 overlay_active: false,
+                toolbar_visible: true,
+                fullscreen: true,
+                preset_name: "Preset 1".to_string(),
                 toast: None,
                 scale,
             },
@@ -274,6 +287,7 @@ impl WindowsRuntime {
     fn tick(&mut self, app: &mut App) {
         let statuses = self.programs.tick();
         self.emit_statuses(statuses);
+        self.views.tick_keep_alive();
 
         if let Some(started) = self.pick_started {
             if started.elapsed() >= config::WINDOW_PICK_TIMEOUT {
@@ -292,7 +306,9 @@ impl WindowsRuntime {
         }
         let ctrl = self.modifiers.control_key();
         let key = match event.physical_key {
+            KeyCode::F1 => Key::F1,
             KeyCode::F2 => Key::F2,
+            KeyCode::F11 => Key::F11,
             KeyCode::Escape => Key::Escape,
             KeyCode::Equal | KeyCode::NumpadAdd if ctrl => Key::ZoomIn,
             KeyCode::Minus | KeyCode::NumpadSubtract if ctrl => Key::ZoomOut,
@@ -402,6 +418,26 @@ impl WindowsRuntime {
                         )));
                     }
                 },
+                Effect::ToggleFullscreen => {
+                    let fs = self.window.window.fullscreen().is_none();
+                    if fs {
+                        self.window
+                            .window
+                            .set_fullscreen(Some(tao::window::Fullscreen::Borderless(None)));
+                    } else {
+                        self.window.window.set_fullscreen(None);
+                        // Restore a normal decorated window with standard buttons.
+                        self.window.window.set_maximized(false);
+                        window::apply_work_area(&self.window.window);
+                    }
+                }
+                Effect::MinimizeWindow => {
+                    self.window.window.set_minimized(true);
+                }
+                Effect::HideWindow => {
+                    // Safe/reversible hide behavior.
+                    self.window.window.set_minimized(true);
+                }
                 Effect::Quit => {
                     self.shutdown(app);
                     std::process::exit(0);
@@ -421,6 +457,11 @@ impl WindowsRuntime {
             overlay = scene.overlay_active,
             "applying scene"
         );
+        let base_changed = scene_base_signature(&self.scene) != scene_base_signature(scene)
+            || (self.scene.area.width - scene.area.width).abs() > 0.1
+            || (self.scene.area.height - scene.area.height).abs() > 0.1;
+        let decor_changed = scene_decor_signature(&self.scene) != scene_decor_signature(scene);
+
         self.scene = scene.clone();
         self.scale = scene.scale.max(0.1);
         hotkeys::set_context(
@@ -451,12 +492,20 @@ impl WindowsRuntime {
             self.views.focus_overlay();
         }
 
-        self.refresh_decor();
-        self.window.window.request_redraw();
+        if decor_changed || base_changed {
+            self.refresh_decor();
+        }
+        if base_changed {
+            self.window.window.request_redraw();
+        }
     }
 
     fn paint(&mut self) {
         window::paint(self.window.hwnd, &self.scene, self.scale);
+    }
+
+    fn paint_now(&self) {
+        window::paint_now(self.window.hwnd, &self.scene, self.scale);
     }
 
     fn refresh_decor(&mut self) {
@@ -615,6 +664,63 @@ impl WindowsRuntime {
         self.power.release();
         app.persist_now();
     }
+}
+
+fn scene_base_signature(scene: &Scene) -> String {
+    use std::fmt::Write as _;
+    let mut s = String::new();
+    let _ = write!(
+        s,
+        "rows{}cols{}zoom{:?}tb{}fs{}preset{}w{:.0}h{:.0}s{:.2}",
+        scene.rows,
+        scene.cols,
+        scene.zoom,
+        scene.toolbar_visible,
+        scene.fullscreen,
+        scene.preset_name,
+        scene.area.width,
+        scene.area.height,
+        scene.scale
+    );
+    for c in &scene.cells {
+        let _ = write!(
+            s,
+            "|i{}k{}t{}n{}cap{}st{}v{}",
+            c.index,
+            c.kind.as_str(),
+            c.target,
+            c.title,
+            c.caption.as_deref().unwrap_or(""),
+            c.status.as_deref().unwrap_or(""),
+            c.visible
+        );
+        let o = c.geometry.outer;
+        let _ = write!(s, "@{:.0},{:.0},{:.0},{:.0}", o.x, o.y, o.width, o.height);
+        if let Some(cap) = c.geometry.caption {
+            let _ = write!(
+                s,
+                "c{:.0},{:.0},{:.0},{:.0}",
+                cap.x, cap.y, cap.width, cap.height
+            );
+        }
+    }
+    s
+}
+
+fn scene_decor_signature(scene: &Scene) -> String {
+    format!(
+        "hover:{:?}|zoom:{:?}|input:{}|overlay:{}|toast:{:?}|fs:{}|tb:{}|w{:.0}h{:.0}|s{:.2}",
+        scene.hover,
+        scene.zoom,
+        scene.input_mode,
+        scene.overlay_active,
+        scene.toast.as_deref(),
+        scene.fullscreen,
+        scene.toolbar_visible,
+        scene.area.width,
+        scene.area.height,
+        scene.scale
+    )
 }
 
 fn map_button(button: TaoMouseButton) -> Option<MouseButton> {

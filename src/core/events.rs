@@ -16,9 +16,22 @@ pub enum MouseButton {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ToolbarAction {
+    Minimize,
+    Hide,
+    Close,
+    PresetName,
+    GridSize,
+    ToggleFullscreen,
+    CellSettings,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Key {
     Escape,
+    F1,
     F2,
+    F11,
     Digit(u32),
     ZoomIn,
     ZoomOut,
@@ -39,27 +52,33 @@ pub enum MenuCommand {
     SetProgram,
     PickWindow,
     SetName,
+    ToggleKeepAlive,
+    SwapWithCell,
     ReloadCell,
     ZoomIn,
     ZoomOut,
     ResetZoom,
     ClearCell,
     GridSize,
+    SetPresetName,
     Exit,
 }
 
 impl MenuCommand {
-    pub const ORDER: [MenuCommand; 11] = [
+    pub const ORDER: [MenuCommand; 14] = [
         MenuCommand::SetWebAddress,
         MenuCommand::SetProgram,
         MenuCommand::PickWindow,
         MenuCommand::SetName,
+        MenuCommand::ToggleKeepAlive,
+        MenuCommand::SwapWithCell,
         MenuCommand::ReloadCell,
         MenuCommand::ZoomIn,
         MenuCommand::ZoomOut,
         MenuCommand::ResetZoom,
         MenuCommand::ClearCell,
         MenuCommand::GridSize,
+        MenuCommand::SetPresetName,
         MenuCommand::Exit,
     ];
 
@@ -69,12 +88,15 @@ impl MenuCommand {
             MenuCommand::SetProgram => "program",
             MenuCommand::PickWindow => "pick",
             MenuCommand::SetName => "name",
+            MenuCommand::ToggleKeepAlive => "keep-alive",
+            MenuCommand::SwapWithCell => "swap-cell",
             MenuCommand::ReloadCell => "reload",
             MenuCommand::ZoomIn => "zoom-in",
             MenuCommand::ZoomOut => "zoom-out",
             MenuCommand::ResetZoom => "zoom-reset",
             MenuCommand::ClearCell => "clear",
             MenuCommand::GridSize => "grid",
+            MenuCommand::SetPresetName => "preset-name",
             MenuCommand::Exit => "exit",
         }
     }
@@ -85,12 +107,15 @@ impl MenuCommand {
             "program" => Some(MenuCommand::SetProgram),
             "pick" => Some(MenuCommand::PickWindow),
             "name" => Some(MenuCommand::SetName),
+            "keep-alive" => Some(MenuCommand::ToggleKeepAlive),
+            "swap-cell" => Some(MenuCommand::SwapWithCell),
             "reload" => Some(MenuCommand::ReloadCell),
             "zoom-in" => Some(MenuCommand::ZoomIn),
             "zoom-out" => Some(MenuCommand::ZoomOut),
             "zoom-reset" => Some(MenuCommand::ResetZoom),
             "clear" => Some(MenuCommand::ClearCell),
             "grid" => Some(MenuCommand::GridSize),
+            "preset-name" => Some(MenuCommand::SetPresetName),
             "exit" => Some(MenuCommand::Exit),
             _ => None,
         }
@@ -102,18 +127,24 @@ impl MenuCommand {
             MenuCommand::SetProgram => "Set program...",
             MenuCommand::PickWindow => "Pick open window...",
             MenuCommand::SetName => "Set name...",
+            MenuCommand::ToggleKeepAlive => "Keep page active (toggle)",
+            MenuCommand::SwapWithCell => "Swap with cell...",
             MenuCommand::ReloadCell => "Reload / restart cell",
             MenuCommand::ZoomIn => "Zoom in",
             MenuCommand::ZoomOut => "Zoom out",
             MenuCommand::ResetZoom => "Reset website zoom",
             MenuCommand::ClearCell => "Clear cell",
             MenuCommand::GridSize => "Grid size (rows, columns)...",
+            MenuCommand::SetPresetName => "Set preset name...",
             MenuCommand::Exit => "Exit",
         }
     }
 
     pub fn separator_before(self) -> bool {
-        matches!(self, MenuCommand::ReloadCell | MenuCommand::GridSize)
+        matches!(
+            self,
+            MenuCommand::ToggleKeepAlive | MenuCommand::ReloadCell | MenuCommand::GridSize
+        )
     }
 }
 
@@ -129,6 +160,8 @@ pub enum PromptKind {
     WebAddress,
     Name,
     GridSize,
+    PresetName,
+    SwapCell,
 }
 
 #[derive(Clone, Debug)]
@@ -247,6 +280,9 @@ pub enum Effect {
         cell: usize,
         action: ZoomAction,
     },
+    ToggleFullscreen,
+    MinimizeWindow,
+    HideWindow,
     Quit,
 }
 
@@ -263,6 +299,17 @@ pub struct CellView {
     pub status: Option<String>,
     /// False for cells hidden by zoom.
     pub visible: bool,
+    // Web options (used by webview managers).
+    pub profile: String,
+    pub zoom_factor: f64,
+    pub prevent_logout: bool,
+    pub keep_alive_seconds: u32,
+    // Program options.
+    pub args: String,
+    pub workdir: String,
+    pub window_title_match: String,
+    pub attach_running: bool,
+    pub close_on_release: bool,
 }
 
 impl CellView {
@@ -292,6 +339,9 @@ pub struct Scene {
     pub hover: Option<usize>,
     pub input_mode: bool,
     pub overlay_active: bool,
+    pub toolbar_visible: bool,
+    pub fullscreen: bool,
+    pub preset_name: String,
     pub toast: Option<String>,
     pub scale: f64,
 }
@@ -316,6 +366,7 @@ pub struct RuntimeState {
     pub overlay: Option<OverlayKind>,
     pub status: std::collections::HashMap<usize, String>,
     pub toast: Option<(String, Instant)>,
+    pub fullscreen: bool,
     pub scale: f64,
     pub width: f64,
     pub height: f64,
@@ -337,6 +388,7 @@ impl Default for RuntimeState {
             overlay: None,
             status: Default::default(),
             toast: None,
+            fullscreen: false,
             scale: 1.0,
             width: 1024.0,
             height: 768.0,

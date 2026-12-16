@@ -17,8 +17,8 @@ use tao::event_loop::EventLoopProxy;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetAsyncKeyState, VIRTUAL_KEY, VK_0, VK_1, VK_9, VK_ADD, VK_CONTROL, VK_ESCAPE, VK_F2, VK_F4,
-    VK_MENU, VK_OEM_MINUS, VK_OEM_PLUS, VK_SUBTRACT,
+    GetAsyncKeyState, VIRTUAL_KEY, VK_0, VK_1, VK_9, VK_ADD, VK_CONTROL, VK_ESCAPE, VK_F1, VK_F11,
+    VK_F2, VK_F4, VK_MENU, VK_OEM_MINUS, VK_OEM_PLUS, VK_SUBTRACT,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, GetAncestor, GetForegroundWindow, GetWindowThreadProcessId, IsChild,
@@ -163,10 +163,34 @@ unsafe extern "system" fn keyboard_hook(code: i32, wparam: WPARAM, lparam: LPARA
             return CallNextHookEx(None, code, wparam, lparam);
         }
 
+        if vk == VK_F1.0 as u32 {
+            if down {
+                let _ = state.proxy.send_event(AppEvent::Key {
+                    key: Key::F1,
+                    ctrl,
+                    alt,
+                    repeat,
+                });
+            }
+            return LRESULT(1);
+        }
+
         if vk == VK_F2.0 as u32 {
             if down {
                 let _ = state.proxy.send_event(AppEvent::Key {
                     key: Key::F2,
+                    ctrl,
+                    alt,
+                    repeat,
+                });
+            }
+            return LRESULT(1);
+        }
+
+        if vk == VK_F11.0 as u32 {
+            if down {
+                let _ = state.proxy.send_event(AppEvent::Key {
+                    key: Key::F11,
                     ctrl,
                     alt,
                     repeat,

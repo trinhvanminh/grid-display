@@ -55,8 +55,6 @@ pub fn run() -> Result<()> {
         "display capabilities"
     );
 
-    let scale = window.window.scale_factor();
-    let size = window.window.inner_size();
     let mut app = App::new(
         loaded.state,
         loaded.warnings,
@@ -67,6 +65,10 @@ pub fn run() -> Result<()> {
     let mut runtime = LinuxRuntime::new(window, proxy.clone(), capabilities)?;
     runtime.install_input();
 
+    // Measure after `LinuxRuntime::new` applied fullscreen; pre-fullscreen
+    // dimensions would leave the first scene too small.
+    let scale = runtime.window.window.scale_factor();
+    let size = runtime.window.window.inner_size();
     let effects = app.handle(AppEvent::Resized {
         width: size.width as f64 / scale,
         height: size.height as f64 / scale,
@@ -198,6 +200,7 @@ pub struct LinuxRuntime {
     picking_cell: Option<usize>,
     power: PowerInhibitor,
     scale: f64,
+    fullscreen: bool,
     embed_supported: bool,
 }
 
@@ -208,6 +211,8 @@ impl LinuxRuntime {
         capabilities: config::PlatformCapabilities,
     ) -> Result<Self> {
         let views = WebViews::new(&webview_data_dir())?;
+        // Default to fullscreen (user request); F11 toggles.
+        window.gtk_window.fullscreen();
         let scale = window.window.scale_factor();
         let size = window.window.inner_size();
         let view_state = Rc::new(RefCell::new(ViewState {
@@ -225,6 +230,9 @@ impl LinuxRuntime {
                 hover: None,
                 input_mode: false,
                 overlay_active: false,
+                toolbar_visible: true,
+                fullscreen: true,
+                preset_name: "Preset 1".to_string(),
                 toast: None,
                 scale,
             },
@@ -245,6 +253,7 @@ impl LinuxRuntime {
             picking_cell: None,
             power: PowerInhibitor::acquire(),
             scale,
+            fullscreen: true,
             embed_supported: capabilities.can_embed_external_windows,
         })
     }
@@ -339,6 +348,21 @@ impl LinuxRuntime {
                         )));
                     }
                 },
+                Effect::ToggleFullscreen => {
+                    self.fullscreen = !self.fullscreen;
+                    if self.fullscreen {
+                        self.window.gtk_window.fullscreen();
+                    } else {
+                        self.window.gtk_window.unfullscreen();
+                    }
+                }
+                Effect::MinimizeWindow => {
+                    self.window.gtk_window.iconify();
+                }
+                Effect::HideWindow => {
+                    // Safe/reversible hide behavior, matching Windows.
+                    self.window.gtk_window.iconify();
+                }
                 Effect::Quit => {
                     self.shutdown();
                     app.persist_now();
@@ -839,6 +863,7 @@ impl LinuxRuntime {
     fn tick(&mut self) {
         let scene = self.view_state.borrow().scene.clone();
         self.reconcile_programs(&scene);
+        self.views.tick_keep_alive();
 
         let mut closed = Vec::new();
         for (cell, instance) in self.programs.iter_mut() {
@@ -908,10 +933,30 @@ impl LinuxRuntime {
                     return glib::Propagation::Proceed;
                 }
                 let ctrl = event.state().contains(gtk::gdk::ModifierType::CONTROL_MASK);
+                if keyval == gtk::gdk::keys::constants::F1 {
+                    drop(state);
+                    let _ = proxy_key.send_event(AppEvent::Key {
+                        key: Key::F1,
+                        ctrl,
+                        alt: false,
+                        repeat: false,
+                    });
+                    return glib::Propagation::Stop;
+                }
                 if keyval == gtk::gdk::keys::constants::F2 {
                     drop(state);
                     let _ = proxy_key.send_event(AppEvent::Key {
                         key: Key::F2,
+                        ctrl,
+                        alt: false,
+                        repeat: false,
+                    });
+                    return glib::Propagation::Stop;
+                }
+                if keyval == gtk::gdk::keys::constants::F11 {
+                    drop(state);
+                    let _ = proxy_key.send_event(AppEvent::Key {
+                        key: Key::F11,
                         ctrl,
                         alt: false,
                         repeat: false,

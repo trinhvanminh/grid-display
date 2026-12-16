@@ -19,6 +19,10 @@ pub struct WebCellSpec {
     pub bounds: Rect,
     pub visible: bool,
     pub interactive: bool,
+    pub profile: String,
+    pub zoom_factor: f64,
+    pub prevent_logout: bool,
+    pub keep_alive_seconds: u32,
 }
 
 pub fn web_cells(scene: &Scene) -> Vec<WebCellSpec> {
@@ -32,6 +36,10 @@ pub fn web_cells(scene: &Scene) -> Vec<WebCellSpec> {
             bounds: cell.geometry.content,
             visible: cell.visible,
             interactive: scene.input_mode && scene.zoom == Some(cell.index),
+            profile: cell.profile.clone(),
+            zoom_factor: cell.zoom_factor,
+            prevent_logout: cell.prevent_logout,
+            keep_alive_seconds: cell.keep_alive_seconds,
         })
         .collect()
 }
@@ -77,6 +85,15 @@ mod tests {
                     caption: None,
                     status: None,
                     visible: true,
+                    profile: String::new(),
+                    zoom_factor: 1.0,
+                    prevent_logout: false,
+                    keep_alive_seconds: 60,
+                    args: String::new(),
+                    workdir: String::new(),
+                    window_title_match: String::new(),
+                    attach_running: false,
+                    close_on_release: true,
                 },
                 CellView {
                     index: 1,
@@ -87,12 +104,24 @@ mod tests {
                     caption: None,
                     status: None,
                     visible: true,
+                    profile: String::new(),
+                    zoom_factor: 1.0,
+                    prevent_logout: false,
+                    keep_alive_seconds: 60,
+                    args: String::new(),
+                    workdir: String::new(),
+                    window_title_match: String::new(),
+                    attach_running: false,
+                    close_on_release: true,
                 },
             ],
             zoom: None,
             hover: None,
             input_mode: false,
             overlay_active: false,
+            toolbar_visible: true,
+            fullscreen: false,
+            preset_name: "Preset 1".to_string(),
             toast: None,
             scale: 1.0,
         };

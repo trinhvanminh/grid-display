@@ -57,8 +57,18 @@ struct SavedWindow {
     placement: WINDOWPLACEMENT,
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct LaunchSpec {
+    pub target: String,
+    pub args: String,
+    pub workdir: String,
+    pub window_title_match: String,
+    pub attach_running: bool,
+    pub close_on_release: bool,
+}
+
 struct Instance {
-    target: String,
+    spec: LaunchSpec,
     child: Option<Child>,
     pid: Option<u32>,
     hwnd: Option<HWND>,
@@ -101,14 +111,21 @@ impl ProgramManager {
         suppress: bool,
     ) -> Vec<(usize, Option<String>)> {
         let mut statuses = Vec::new();
-        let desired: Vec<(usize, String, Rect, bool)> = scene
+        let desired: Vec<(usize, LaunchSpec, Rect, bool)> = scene
             .cells
             .iter()
             .filter(|cell| cell.kind == CellKind::Program && !cell.target.trim().is_empty())
             .map(|cell| {
                 (
                     cell.index,
-                    cell.target.clone(),
+                    LaunchSpec {
+                        target: cell.target.clone(),
+                        args: cell.args.clone(),
+                        workdir: cell.workdir.clone(),
+                        window_title_match: cell.window_title_match.clone(),
+                        attach_running: cell.attach_running,
+                        close_on_release: cell.close_on_release,
+                    },
                     cell.geometry.content,
                     cell.visible,
                 )
@@ -132,17 +149,17 @@ impl ProgramManager {
             .map(|hwnd| hwnd.0 as isize)
             .collect();
 
-        for (cell, target, bounds, visible) in desired {
+        for (cell, spec, bounds, visible) in desired {
             let changed = self
                 .instances
                 .get(&cell)
-                .map(|instance| instance.target != target)
+                .map(|instance| instance.spec != spec)
                 .unwrap_or(false);
             if changed {
                 self.reset_cell(cell);
             }
             if !self.instances.contains_key(&cell) {
-                statuses.extend(self.create_instance(cell, &target));
+                statuses.extend(self.create_instance(cell, spec.clone()));
             }
 
             self.poll_window(cell, &mut used);
@@ -282,7 +299,7 @@ impl ProgramManager {
             if instance.embedded {
                 restore_window(&mut instance, restore);
             }
-            if !instance.adopted {
+            if !instance.adopted && instance.spec.close_on_release {
                 if let Some(mut child) = instance.child.take() {
                     let _ = child.kill();
                     let _ = child.wait();
@@ -299,7 +316,7 @@ impl ProgramManager {
         self.pending_adopt = None;
     }
 
-    fn create_instance(&mut self, cell: usize, target: &str) -> Vec<(usize, Option<String>)> {
+    fn create_instance(&mut self, cell: usize, spec: LaunchSpec) -> Vec<(usize, Option<String>)> {
         let pending = self
             .pending_adopt
             .take()
@@ -312,7 +329,7 @@ impl ProgramManager {
             self.instances.insert(
                 cell,
                 Instance {
-                    target: target.to_string(),
+                    spec,
                     child: None,
                     pid: window_pid(hwnd),
                     hwnd: valid.then_some(hwnd),
@@ -343,21 +360,72 @@ impl ProgramManager {
             };
         }
 
-        self.launch(cell, target)
+        if spec.attach_running {
+            let mut used: HashSet<isize> = self
+                .instances
+                .values()
+                .filter_map(|i| i.hwnd)
+                .map(|hwnd| hwnd.0 as isize)
+                .collect();
+            if let Some(hwnd) = find_running_window(&spec, &mut used) {
+                used.insert(hwnd.0 as isize);
+                self.instances.insert(
+                    cell,
+                    Instance {
+                        spec,
+                        child: None,
+                        pid: window_pid(hwnd),
+                        hwnd: Some(hwnd),
+                        adopted: true,
+                        embedded: false,
+                        saved: None,
+                        launched_at: Instant::now(),
+                        searched: true,
+                        timeout_reported: false,
+                        failed: false,
+                        closed: false,
+                        bounds: Rect::default(),
+                        visible: true,
+                        interactive: false,
+                    },
+                );
+                return vec![(cell, None)];
+            }
+            // Fall through to launch if not found.
+        }
+
+        self.launch(cell, spec)
     }
 
-    fn launch(&mut self, cell: usize, target: &str) -> Vec<(usize, Option<String>)> {
-        if is_grid_display_executable(Path::new(target)) {
+    fn launch(&mut self, cell: usize, spec: LaunchSpec) -> Vec<(usize, Option<String>)> {
+        let target = spec.target.trim().to_string();
+        if target.is_empty() {
+            return vec![(cell, Some("Failed: empty program path.".to_string()))];
+        }
+        if is_grid_display_executable(Path::new(&target)) {
             return vec![(cell, Some(SELF_WINDOW_STATUS.to_string()))];
         }
-        let path = Path::new(target);
+        let path = Path::new(&target);
         let mut command = if path.is_file() {
             Command::new(path)
         } else if !target.contains('/') && !target.contains('\\') && !target.trim().is_empty() {
-            Command::new(target)
+            Command::new(&target)
         } else {
             return vec![(cell, Some(format!("Failed: program not found: {target}")))];
         };
+
+        let args = split_args_windows(&spec.args);
+        if !args.is_empty() {
+            command.args(args);
+        }
+        let workdir = spec.workdir.trim();
+        if !workdir.is_empty() {
+            command.current_dir(workdir);
+        } else if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+            if path.is_file() {
+                command.current_dir(parent);
+            }
+        }
 
         command
             .stdin(Stdio::null())
@@ -369,7 +437,7 @@ impl ProgramManager {
                 self.instances.insert(
                     cell,
                     Instance {
-                        target: target.to_string(),
+                        spec,
                         child: Some(child),
                         pid: Some(pid),
                         hwnd: None,
@@ -417,7 +485,7 @@ impl ProgramManager {
             return;
         }
         let allow_exe_match = elapsed >= EXE_MATCH_DELAY;
-        if let Some(hwnd) = find_window(pid, &instance.target, used, allow_exe_match) {
+        if let Some(hwnd) = find_window(pid, &instance.spec, used, allow_exe_match) {
             used.insert(hwnd.0 as isize);
             instance.hwnd = Some(hwnd);
             instance.searched = true;
@@ -624,14 +692,16 @@ fn physical(rect: Rect, scale: f64) -> RECT {
 
 fn find_window(
     pid: u32,
-    target: &str,
+    spec: &LaunchSpec,
     used: &HashSet<isize>,
     allow_exe_match: bool,
 ) -> Option<HWND> {
+    let target = &spec.target;
     let target_exe = Path::new(target)
         .file_name()
         .map(|name| name.to_string_lossy().to_ascii_lowercase())
         .filter(|name| !name.is_empty());
+    let title_match = spec.window_title_match.trim().to_ascii_lowercase();
     let own_pid = unsafe { GetCurrentProcessId() };
     let mut exe_match = None;
     for hwnd in top_level_windows() {
@@ -658,6 +728,12 @@ fn find_window(
             {
                 continue;
             }
+            if !title_match.is_empty() {
+                let title = window_title(hwnd).to_ascii_lowercase();
+                if !title.contains(&title_match) {
+                    continue;
+                }
+            }
             return Some(hwnd);
         }
         if allow_exe_match {
@@ -674,13 +750,97 @@ fn find_window(
                 let exe_name = Path::new(&exe)
                     .file_name()
                     .map(|name| name.to_string_lossy().to_ascii_lowercase());
-                if exe_name.as_deref() == Some(target_exe.as_str()) && exe_match.is_none() {
-                    exe_match = Some(hwnd);
+                if exe_name.as_deref() == Some(target_exe.as_str()) {
+                    if !title_match.is_empty() {
+                        let title = window_title(hwnd).to_ascii_lowercase();
+                        if !title.contains(&title_match) {
+                            continue;
+                        }
+                    }
+                    if exe_match.is_none() {
+                        exe_match = Some(hwnd);
+                    }
                 }
             }
         }
     }
     exe_match
+}
+
+fn find_running_window(spec: &LaunchSpec, used: &mut HashSet<isize>) -> Option<HWND> {
+    let target = spec.target.trim();
+    let target_exe = Path::new(target)
+        .file_name()
+        .map(|name| name.to_string_lossy().to_ascii_lowercase())
+        .filter(|name| !name.is_empty());
+    let title_match = spec.window_title_match.trim().to_ascii_lowercase();
+    let own_pid = unsafe { GetCurrentProcessId() };
+    for hwnd in top_level_windows() {
+        if used.contains(&(hwnd.0 as isize)) {
+            continue;
+        }
+        if !unsafe { IsWindowVisible(hwnd).as_bool() } {
+            continue;
+        }
+        let Some(window_pid) = window_pid(hwnd) else {
+            continue;
+        };
+        if window_pid == own_pid || window_title(hwnd).trim().eq_ignore_ascii_case(APP_NAME) {
+            continue;
+        }
+        let class = window_class(hwnd);
+        if is_shell_class(&class) {
+            continue;
+        }
+        let exe_ok = if let Some(target_exe) = &target_exe {
+            executable_path(window_pid)
+                .and_then(|exe| {
+                    Path::new(&exe)
+                        .file_name()
+                        .map(|n| n.to_string_lossy().to_ascii_lowercase())
+                })
+                .as_deref()
+                == Some(target_exe.as_str())
+        } else {
+            false
+        };
+        let title_ok = if title_match.is_empty() {
+            true
+        } else {
+            window_title(hwnd)
+                .to_ascii_lowercase()
+                .contains(&title_match)
+        };
+        if title_match.is_empty() {
+            if exe_ok {
+                return Some(hwnd);
+            }
+        } else if title_ok && (exe_ok || target_exe.is_none()) {
+            return Some(hwnd);
+        }
+    }
+    None
+}
+
+fn split_args_windows(input: &str) -> Vec<String> {
+    let mut args = Vec::new();
+    let mut cur = String::new();
+    let mut in_quotes = false;
+    for c in input.chars() {
+        match c {
+            '"' => in_quotes = !in_quotes,
+            c if c.is_whitespace() && !in_quotes => {
+                if !cur.is_empty() {
+                    args.push(std::mem::take(&mut cur));
+                }
+            }
+            _ => cur.push(c),
+        }
+    }
+    if !cur.is_empty() {
+        args.push(cur);
+    }
+    args
 }
 
 fn is_shell_class(class: &str) -> bool {
