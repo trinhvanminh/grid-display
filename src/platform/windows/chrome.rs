@@ -14,15 +14,15 @@ use anyhow::{Context, Result};
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::{COLORREF, HWND, POINT, RECT, SIZE};
 use windows::Win32::Graphics::Gdi::{
-    BeginPaint, CreateCompatibleDC, CreateDIBSection, CreateFontW, CreateSolidBrush, DeleteDC,
-    DeleteObject, DrawTextW, EndPaint, FillRect, GetDC, GetUpdateRect, ReleaseDC, SelectObject,
-    SetBkMode, SetTextColor, ValidateRect, AC_SRC_ALPHA, AC_SRC_OVER, ANTIALIASED_QUALITY,
-    BACKGROUND_MODE, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, BLENDFUNCTION, DEFAULT_CHARSET,
-    DIB_RGB_COLORS, DT_CALCRECT, DT_CENTER, DT_END_ELLIPSIS, DT_LEFT, DT_NOPREFIX, DT_RIGHT,
-    DT_SINGLELINE, DT_VCENTER, FONT_CHARSET, FONT_CLIP_PRECISION, FONT_OUTPUT_PRECISION,
-    FONT_QUALITY, FW_BOLD, FW_NORMAL, HDC, HGDIOBJ, PAINTSTRUCT, TRANSPARENT,
+    BeginPaint, BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, CreateDIBSection, CreateFontW,
+    CreateSolidBrush, DeleteDC, DeleteObject, DrawTextW, EndPaint, FillRect, GetDC, GetUpdateRect,
+    ReleaseDC, SelectObject, SetBkMode, SetTextColor, ValidateRect, AC_SRC_ALPHA, AC_SRC_OVER,
+    ANTIALIASED_QUALITY, BACKGROUND_MODE, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, BLENDFUNCTION,
+    DEFAULT_CHARSET, DIB_RGB_COLORS, DT_CALCRECT, DT_CENTER, DT_END_ELLIPSIS, DT_LEFT, DT_NOPREFIX,
+    DT_RIGHT, DT_SINGLELINE, DT_VCENTER, FONT_CHARSET, FONT_CLIP_PRECISION, FONT_OUTPUT_PRECISION,
+    FONT_QUALITY, FW_BOLD, FW_NORMAL, HDC, HGDIOBJ, PAINTSTRUCT, SRCCOPY, TRANSPARENT,
 };
-use windows::Win32::UI::WindowsAndMessaging::{UpdateLayeredWindow, ULW_ALPHA};
+use windows::Win32::UI::WindowsAndMessaging::{GetClientRect, UpdateLayeredWindow, ULW_ALPHA};
 
 use crate::core::config::{self, Color};
 use crate::core::events::Scene;
@@ -38,31 +38,56 @@ pub fn paint_base(hwnd: HWND, scene: &Scene, scale: f64) {
     // hand back a DC clipped to nothing and the natively painted chrome would
     // stay black. Paint the whole scene with `GetDC` in that case.
     let has_update_region = unsafe { GetUpdateRect(hwnd, None, false) }.as_bool();
-    if !has_update_region {
-        let hdc = unsafe { GetDC(Some(hwnd)) };
-        if hdc.is_invalid() {
-            return;
+    let mut paint = PAINTSTRUCT::default();
+    let hdc = if has_update_region {
+        unsafe { BeginPaint(hwnd, &mut paint) }
+    } else {
+        unsafe { GetDC(Some(hwnd)) }
+    };
+    if hdc.is_invalid() {
+        return;
+    }
+
+    let mut rc = RECT::default();
+    let _ = unsafe { GetClientRect(hwnd, &mut rc) };
+    let width = (rc.right - rc.left).max(1);
+    let height = (rc.bottom - rc.top).max(1);
+
+    // Double-buffer to avoid visible flicker when the base layer redraws.
+    unsafe {
+        let mem = CreateCompatibleDC(Some(hdc));
+        let bmp = CreateCompatibleBitmap(hdc, width, height);
+        if !mem.is_invalid() && !bmp.is_invalid() {
+            let prev = SelectObject(mem, HGDIOBJ(bmp.0));
+            for op in renderer::render_layer(scene, Layer::Base) {
+                draw_op(mem, op, scale);
+            }
+            let _ = BitBlt(hdc, 0, 0, width, height, Some(mem), 0, 0, SRCCOPY);
+            SelectObject(mem, prev);
+            let _ = DeleteObject(HGDIOBJ(bmp.0));
+            let _ = DeleteDC(mem);
+        } else {
+            for op in renderer::render_layer(scene, Layer::Base) {
+                draw_op(hdc, op, scale);
+            }
+            if !bmp.is_invalid() {
+                let _ = DeleteObject(HGDIOBJ(bmp.0));
+            }
+            if !mem.is_invalid() {
+                let _ = DeleteDC(mem);
+            }
         }
-        for op in renderer::render_layer(scene, Layer::Base) {
-            draw_op(hdc, op, scale);
+    }
+
+    if has_update_region {
+        unsafe {
+            let _ = EndPaint(hwnd, &paint);
         }
+    } else {
         unsafe {
             let _ = ReleaseDC(Some(hwnd), hdc);
             let _ = ValidateRect(Some(hwnd), None);
         }
-        return;
-    }
-
-    let mut paint = PAINTSTRUCT::default();
-    let hdc = unsafe { BeginPaint(hwnd, &mut paint) };
-    if hdc.is_invalid() {
-        return;
-    }
-    for op in renderer::render_layer(scene, Layer::Base) {
-        draw_op(hdc, op, scale);
-    }
-    unsafe {
-        let _ = EndPaint(hwnd, &paint);
     }
 }
 

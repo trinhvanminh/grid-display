@@ -451,6 +451,11 @@ impl WindowsRuntime {
             overlay = scene.overlay_active,
             "applying scene"
         );
+        let base_changed = scene_base_signature(&self.scene) != scene_base_signature(scene)
+            || (self.scene.area.width - scene.area.width).abs() > 0.1
+            || (self.scene.area.height - scene.area.height).abs() > 0.1;
+        let decor_changed = scene_decor_signature(&self.scene) != scene_decor_signature(scene);
+
         self.scene = scene.clone();
         self.scale = scene.scale.max(0.1);
         hotkeys::set_context(
@@ -481,8 +486,12 @@ impl WindowsRuntime {
             self.views.focus_overlay();
         }
 
-        self.refresh_decor();
-        self.window.window.request_redraw();
+        if decor_changed || base_changed {
+            self.refresh_decor();
+        }
+        if base_changed {
+            self.window.window.request_redraw();
+        }
     }
 
     fn paint(&mut self) {
@@ -645,6 +654,63 @@ impl WindowsRuntime {
         self.power.release();
         app.persist_now();
     }
+}
+
+fn scene_base_signature(scene: &Scene) -> String {
+    use std::fmt::Write as _;
+    let mut s = String::new();
+    let _ = write!(
+        s,
+        "rows{}cols{}zoom{:?}tb{}fs{}preset{}w{:.0}h{:.0}s{:.2}",
+        scene.rows,
+        scene.cols,
+        scene.zoom,
+        scene.toolbar_visible,
+        scene.fullscreen,
+        scene.preset_name,
+        scene.area.width,
+        scene.area.height,
+        scene.scale
+    );
+    for c in &scene.cells {
+        let _ = write!(
+            s,
+            "|i{}k{}t{}n{}cap{}st{}v{}",
+            c.index,
+            c.kind.as_str(),
+            c.target,
+            c.title,
+            c.caption.as_deref().unwrap_or(""),
+            c.status.as_deref().unwrap_or(""),
+            c.visible
+        );
+        let o = c.geometry.outer;
+        let _ = write!(s, "@{:.0},{:.0},{:.0},{:.0}", o.x, o.y, o.width, o.height);
+        if let Some(cap) = c.geometry.caption {
+            let _ = write!(
+                s,
+                "c{:.0},{:.0},{:.0},{:.0}",
+                cap.x, cap.y, cap.width, cap.height
+            );
+        }
+    }
+    s
+}
+
+fn scene_decor_signature(scene: &Scene) -> String {
+    format!(
+        "hover:{:?}|zoom:{:?}|input:{}|overlay:{}|toast:{:?}|fs:{}|tb:{}|w{:.0}h{:.0}|s{:.2}",
+        scene.hover,
+        scene.zoom,
+        scene.input_mode,
+        scene.overlay_active,
+        scene.toast.as_deref(),
+        scene.fullscreen,
+        scene.toolbar_visible,
+        scene.area.width,
+        scene.area.height,
+        scene.scale
+    )
 }
 
 fn map_button(button: TaoMouseButton) -> Option<MouseButton> {
