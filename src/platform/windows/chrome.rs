@@ -59,6 +59,12 @@ pub fn paint_base(hwnd: HWND, scene: &Scene, scale: f64) {
         let bmp = CreateCompatibleBitmap(hdc, width, height);
         if !mem.is_invalid() && !bmp.is_invalid() {
             let prev = SelectObject(mem, HGDIOBJ(bmp.0));
+            // A freshly created DIB section starts opaque black; paint the
+            // entire client area before compositing so empty cells use the
+            // intended chrome color instead of showing raw bitmap black.
+            let bg = CreateSolidBrush(colorref(crate::core::config::COLOR_BACKGROUND));
+            FillRect(mem, &rc, bg);
+            let _ = DeleteObject(bg.into());
             for op in renderer::render_layer(scene, Layer::Base) {
                 draw_op(mem, op, scale);
             }

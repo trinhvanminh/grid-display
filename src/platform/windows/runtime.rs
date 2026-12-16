@@ -68,6 +68,9 @@ pub fn run() -> Result<()> {
 
     let effects = app.startup_effects();
     runtime.apply(&mut app, effects);
+    // Paint the fully initialised scene once now. Without this the first
+    // frame can still show the runtime's empty placeholder scene (black).
+    runtime.paint_now();
 
     let mut last_tick = Instant::now();
     event_loop.run(move |event, _, control_flow| {
@@ -496,6 +499,10 @@ impl WindowsRuntime {
 
     fn paint(&mut self) {
         window::paint(self.window.hwnd, &self.scene, self.scale);
+    }
+
+    fn paint_now(&self) {
+        window::paint_now(self.window.hwnd, &self.scene, self.scale);
     }
 
     fn refresh_decor(&mut self) {

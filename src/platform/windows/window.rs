@@ -154,6 +154,17 @@ pub fn paint(hwnd: HWND, scene: &Scene, scale: f64) {
     chrome::paint_base(hwnd, scene, scale);
 }
 
+/// Paint the current scene immediately, outside `WM_PAINT`.
+///
+/// Startup applies the first real scene before the event loop starts, so this
+/// prevents the initial empty scene from leaving a black frame behind.
+pub fn paint_now(hwnd: HWND, scene: &Scene, scale: f64) {
+    unsafe {
+        let _ = windows::Win32::Graphics::Gdi::ValidateRect(Some(hwnd), None);
+    }
+    chrome::paint_base(hwnd, scene, scale);
+}
+
 pub fn focus_main(hwnd: HWND) {
     unsafe {
         let _ = SetForegroundWindow(hwnd);
