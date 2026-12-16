@@ -200,6 +200,7 @@ pub struct LinuxRuntime {
     picking_cell: Option<usize>,
     power: PowerInhibitor,
     scale: f64,
+    fullscreen: bool,
     embed_supported: bool,
 }
 
@@ -252,6 +253,7 @@ impl LinuxRuntime {
             picking_cell: None,
             power: PowerInhibitor::acquire(),
             scale,
+            fullscreen: true,
             embed_supported: capabilities.can_embed_external_windows,
         })
     }
@@ -347,10 +349,11 @@ impl LinuxRuntime {
                     }
                 },
                 Effect::ToggleFullscreen => {
-                    if self.window.gtk_window.is_fullscreen() {
-                        self.window.gtk_window.unfullscreen();
-                    } else {
+                    self.fullscreen = !self.fullscreen;
+                    if self.fullscreen {
                         self.window.gtk_window.fullscreen();
+                    } else {
+                        self.window.gtk_window.unfullscreen();
                     }
                 }
                 Effect::MinimizeWindow => {
