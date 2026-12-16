@@ -7,6 +7,28 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-16
+
+### Added
+
+- Port minary cell options, presets and toolbar shell on Windows
+
+- *(linux)* Keep parity with toolbar keys and keep-alive ticks
+
+
+### Fixed
+
+- *(windows)* Avoid full repaint on hover updates
+
+- *(windows)* Paint final scene immediately at startup
+
+- *(windows)* Use post-fullscreen size for initial scene
+
+- *(linux)* Complete toolbar, keep-alive and fullscreen parity
+
+- *(linux)* Avoid unsupported gtk is_fullscreen
+
+
 ## [0.2.2] - 2026-12-14
 
 ### Added
